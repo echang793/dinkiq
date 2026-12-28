@@ -225,11 +225,12 @@ async function loadHome() {
   loadSessions(h.sessions); loadTrend(h.progress); loadFocusReminder(h.progress);
   if (matchMedia('(min-width:701px)').matches) buildRibbon(h.sessions, h.progress);   // the ticker is hidden on phones
 }
-function viewHome() { stopPoll(); show('home'); loadHome(); }
-function viewSessions() { stopPoll(); show('sessions'); loadSessionsPage(); }
-function viewTrends() { stopPoll(); show('trends'); loadTrendsPage(); }
+// each view returns its loader's promise, so the launch splash knows when the first screen is filled
+function viewHome() { stopPoll(); show('home'); return loadHome(); }
+function viewSessions() { stopPoll(); show('sessions'); return loadSessionsPage(); }
+function viewTrends() { stopPoll(); show('trends'); return loadTrendsPage(); }
 function goPractice() { nav('#/practice'); }
-function viewPractice() { stopPoll(); show('practice'); loadPractice(); }
+function viewPractice() { stopPoll(); show('practice'); return loadPractice(); }
 function route() {
   if (typeof setCalFull === 'function') setCalFull(false);
   const [path, qs] = (location.hash || '#/').slice(1).split('?');

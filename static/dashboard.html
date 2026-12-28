@@ -14,9 +14,51 @@
 <link rel="icon" type="image/png" sizes="192x192" href="static/icons/icon-192.png">
 <link rel="preload" href="static/fonts/archivo.woff2?v=1" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="static/fonts/archivo-black.woff2?v=1" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="static/css/app.css?v={{V}}">
+<!-- Launch screen. iOS shows the still image the moment the icon is tapped; the splash below starts on the
+     same frame and animates while the page loads. Its styles are inline, and app.css is linked AFTER it in
+     the body, because a stylesheet in <head> blocks every paint and leaves the screen black. After changing
+     either, run scripts/make_startup_images.py. -->
+<link rel="apple-touch-startup-image" media="screen and (device-width: 375px) and (device-height: 667px) and (-webkit-device-pixel-ratio: 2) and (orientation: portrait)" href="static/splash/750x1334.png">
+<link rel="apple-touch-startup-image" media="screen and (device-width: 414px) and (device-height: 896px) and (-webkit-device-pixel-ratio: 2) and (orientation: portrait)" href="static/splash/828x1792.png">
+<link rel="apple-touch-startup-image" media="screen and (device-width: 375px) and (device-height: 812px) and (-webkit-device-pixel-ratio: 3) and (orientation: portrait)" href="static/splash/1125x2436.png">
+<link rel="apple-touch-startup-image" media="screen and (device-width: 390px) and (device-height: 844px) and (-webkit-device-pixel-ratio: 3) and (orientation: portrait)" href="static/splash/1170x2532.png">
+<link rel="apple-touch-startup-image" media="screen and (device-width: 393px) and (device-height: 852px) and (-webkit-device-pixel-ratio: 3) and (orientation: portrait)" href="static/splash/1179x2556.png">
+<link rel="apple-touch-startup-image" media="screen and (device-width: 402px) and (device-height: 874px) and (-webkit-device-pixel-ratio: 3) and (orientation: portrait)" href="static/splash/1206x2622.png">
+<link rel="apple-touch-startup-image" media="screen and (device-width: 414px) and (device-height: 896px) and (-webkit-device-pixel-ratio: 3) and (orientation: portrait)" href="static/splash/1242x2688.png">
+<link rel="apple-touch-startup-image" media="screen and (device-width: 420px) and (device-height: 912px) and (-webkit-device-pixel-ratio: 3) and (orientation: portrait)" href="static/splash/1260x2736.png">
+<link rel="apple-touch-startup-image" media="screen and (device-width: 428px) and (device-height: 926px) and (-webkit-device-pixel-ratio: 3) and (orientation: portrait)" href="static/splash/1284x2778.png">
+<link rel="apple-touch-startup-image" media="screen and (device-width: 430px) and (device-height: 932px) and (-webkit-device-pixel-ratio: 3) and (orientation: portrait)" href="static/splash/1290x2796.png">
+<link rel="apple-touch-startup-image" media="screen and (device-width: 440px) and (device-height: 956px) and (-webkit-device-pixel-ratio: 3) and (orientation: portrait)" href="static/splash/1320x2868.png">
+<style>
+body{margin:0;background:#060c1a}
+.splash{position:fixed;inset:0;z-index:300;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:44px;background:#060c1a;pointer-events:none;transition:opacity .35s ease;animation:spfail .3s 12s forwards}
+.splash.out{opacity:0}
+.splogo{width:240px;height:auto;display:block}
+.sprally{position:relative;width:200px;height:76px}
+.sprally i{position:absolute;display:block}
+.spline{left:0;right:0;bottom:0;height:2px;background:#2a4066}
+.spnet{left:99px;bottom:0;width:2px;height:30px;background:#8fa3c8}
+.sppad{bottom:14px;width:14px;height:30px;border-radius:6px 6px 4px 4px;background:#f5c542;transform-origin:50% 130%}
+.sppad::after{content:"";position:absolute;left:5px;top:100%;width:4px;height:9px;border-radius:0 0 2px 2px;background:#a8862e}
+.sppad.l{left:8px;animation:sppadl 1.3s ease-in-out infinite}
+.sppad.r{right:8px;animation:sppadr 1.3s ease-in-out infinite}
+.spx{position:absolute;left:24px;bottom:22px;animation:spx .65s linear infinite alternate}
+.spball{position:static!important;width:14px;height:14px;border-radius:50%;background:radial-gradient(circle at 32% 34%,#0a1428 1.3px,transparent 1.8px),radial-gradient(circle at 68% 34%,#0a1428 1.3px,transparent 1.8px),radial-gradient(circle at 50% 70%,#0a1428 1.3px,transparent 1.8px),#eef3fb;animation:spy .65s infinite}
+@keyframes spx{to{transform:translateX(138px)}}
+@keyframes spy{0%{transform:translateY(0);animation-timing-function:cubic-bezier(.2,.6,.4,1)}50%{transform:translateY(-38px);animation-timing-function:cubic-bezier(.6,0,.8,.4)}100%{transform:translateY(0)}}
+@keyframes sppadl{0%,100%{transform:rotate(0)}12%{transform:rotate(16deg)}45%{transform:rotate(-8deg)}}
+@keyframes sppadr{0%,50%,100%{transform:rotate(0)}62%{transform:rotate(-16deg)}95%{transform:rotate(8deg)}}
+@keyframes spfade{50%{opacity:.45}}
+@keyframes spfail{to{opacity:0;visibility:hidden}}
+@media (prefers-reduced-motion:reduce){.sppad,.spx,.spball{animation:none!important}.sprally{animation:spfade 2s ease-in-out infinite}}
+</style>
 </head>
 <body>
+<div class="splash" id="splash" role="status" aria-label="Loading DinkIQ">
+  <svg class="splogo" viewBox="-6.6 0 200 46" aria-hidden="true"><g transform="translate(3.2 0) skewX(-8)"><rect width="53.7" height="46" rx="6" fill="#f5c542"/><path transform="translate(14 30.6)" fill="#0a1428" d="M16.1 -7.6Q16.1 0 8.2 0H1.6V-15.1H8.2Q16.1 -15.1 16.1 -7.6ZM6.5 -3.6H8.1Q11.2 -3.6 11.2 -6.9V-8.2Q11.2 -11.5 8.1 -11.5H6.5ZM19 0V-15.1H23.8V0Z"/></g><g transform="translate(66 33.3) skewX(-12)"><path fill="#eef3fb" d="M22 -10.3Q22 0 11.2 0H2.2V-20.6H11.2Q22 -20.6 22 -10.3ZM8.8 -5H11Q15.2 -5 15.2 -9.4V-11.2Q15.2 -15.7 11 -15.7H8.8ZM25.9 0V-20.6H32.5V0ZM52 0 43.3 -10V0H37.2V-20.6H43L51.7 -10.5V-20.6H57.8V0ZM76.2 -20.6H84.4L77 -12.2L84.6 0H76.7L72.5 -7.6L68.8 -4.6V0H62.2V-20.6H68.8V-11.8Z"/><path transform="translate(85 0)" fill="#f5c542" d="M2.5 0V-20.6H9.2V0ZM24.1 -21Q29.5 -21 32.4 -18.3Q35.3 -15.5 35.3 -10.3Q35.3 -6.8 34 -4.5Q32.7 -2.1 30.2 -0.8L34.9 3.9H27L23.9 0.4Q18.6 0.3 15.8 -2.4Q13 -5.2 13 -10.3Q13 -15.6 15.9 -18.3Q18.8 -21 24.1 -21ZM24.1 -16.1Q22 -16.1 20.9 -14.8Q19.8 -13.5 19.8 -11.3V-9.4Q19.8 -7.2 20.9 -5.9Q22 -4.6 24.1 -4.6Q26.3 -4.6 27.4 -5.9Q28.5 -7.2 28.5 -9.4V-11.3Q28.5 -13.5 27.4 -14.8Q26.3 -16.1 24.1 -16.1Z"/></g></svg>
+  <div class="sprally" aria-hidden="true"><i class="spline"></i><i class="spnet"></i><i class="sppad l"></i><i class="sppad r"></i><span class="spx"><i class="spball"></i></span></div>
+</div>
+<link rel="stylesheet" href="static/css/app.css?v={{V}}">
 <a class="skip" href="#main">Skip to content</a>
 <div class="netbar" id="netBar" role="alert" hidden>
   <span id="netMsg"></span>

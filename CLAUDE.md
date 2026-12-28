@@ -98,6 +98,10 @@ it to a temp dir), `DINKIQ_HOST` (bind address, default `127.0.0.1`), `DINKIQ_LO
   `{{V}}` in the HTML is replaced per request by `webutil.asset_version()` (hash of css/js mtimes); `?v=` URLs are immutable-cached,
   everything else `no-cache`. Keep every URL relative / `BASE`-prefixed. `calgeom.js` is pure geometry, unit-tested under node
   (`tests/test_calgeom.py`). `sw.js` is the app-shell service worker: it must never cache `/api/`.
+- Launch splash: `#splash` is the first element in `<body>`, styled inline in `<head>`, and `app.css` is linked **after** it. Never put a
+  stylesheet or script `src` back in `<head>`: it blocks first paint and phones open to a black screen. `boot.js` `splashUntil()` hides it
+  once the first view's loader resolves. `static/splash/*.png` (iOS launch images) come from `scripts/make_startup_images.py`; rerun it
+  after changing the splash.
 - Routes live in the URL hash (`#/`, `#/s/<id>`, `#/sessions`, `#/trends`, `#/practice`, `#/compare?ids=`); `routeSession()` picks the screen a
   session's state calls for. Sample data exists only behind `?demo=1` (banner); a failed fetch shows the offline banner, never fake data.
 - `src/webutil.py` — versioned static serving + gzip that skips media (gzip breaks Range seeking on clips)
