@@ -11,6 +11,7 @@ from pathlib import Path
 from jsonio import atomic_write_json, load_json
 
 FILE = "corrections.json"
+NOT_POINT = "not_point"
 START_TOL_S = 1.0   # a re-detected rally this close to the corrected one is the same rally
 
 
@@ -38,7 +39,7 @@ def remove_correction(sdir: Path, start: float) -> None:
 def original(outcome: dict) -> dict:
     """The heuristic's own answer for an outcome, with any correction taken back off."""
     out = {k: v for k, v in outcome.items()
-           if k not in ("corrected", "auto_winner", "auto_unforced_error")}
+           if k not in ("corrected", "auto_winner", "auto_unforced_error", "not_point")}
     if outcome.get("corrected"):
         out["winner"] = outcome.get("auto_winner", outcome.get("winner"))
         out["unforced_error"] = outcome.get("auto_unforced_error", outcome.get("unforced_error"))
@@ -61,6 +62,8 @@ def apply(outcomes: list[dict], rallies: list[dict], items: list[dict]) -> list[
         row = out[i]
         row["auto_winner"], row["auto_unforced_error"] = row["winner"], row["unforced_error"]
         row["winner"] = c["winner"]
+        if c["winner"] == NOT_POINT:     # a practice hit or a stray sound: counts toward nothing
+            row["winner"], row["not_point"] = "unknown", True
         if c.get("unforced_error") is not None:
             row["unforced_error"] = c["unforced_error"]
         row["corrected"] = True

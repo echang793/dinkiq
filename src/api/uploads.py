@@ -8,10 +8,13 @@ import threading
 import time
 import uuid
 from pathlib import Path
+from typing import Literal
 
 from fastapi import APIRouter, HTTPException, Request
+from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, Field, field_validator
 
+import auth
 import pipeline
 import media
 import session_status
@@ -120,6 +123,25 @@ def upload_init(req: UploadInit):
     upload_id = uuid.uuid4().hex
     _upload_part(upload_id).touch()
     return {"upload_id": upload_id, "offset": 0}
+
+
+@router.get("/api/upload-token")
+def share_token():
+    """The upload-only key for the iPhone Share-menu shortcut."""
+    return {"token": auth.upload_token()}
+
+
+@router.post("/api/upload/quick")
+async def quick_upload(request: Request, filename: str = "shared.mov", match_type: Literal["singles", "doubles"] = "singles"):
+    """A whole video as one request body, for the Share-menu shortcut, which can't do chunks."""
+    started = upload_init(UploadInit(filename=filename[-260:], match_type=match_type))
+    try:
+        await upload_chunk(started["upload_id"], request)
+        done = await run_in_threadpool(upload_finish, started["upload_id"], UploadFinish(filename=filename[-260:], match_type=match_type))
+    except BaseException:
+        upload_cancel(started["upload_id"])
+        raise
+    return {**done, "message": "Sent to DinkIQ. Open the app to mark the court."}
 
 
 @router.get("/api/upload/{upload_id}")

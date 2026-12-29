@@ -1,4 +1,4 @@
-"""ffmpeg/ffprobe: probing, ingest (normalize + audio + first frame), highlight reel."""
+"""ffmpeg/ffprobe: probing, ingest (normalize + audio + first frame), the shareable top rally."""
 
 import json
 import logging
@@ -150,37 +150,58 @@ def _friendly_error(raw_error: str) -> str:
     return raw_error
 
 
-HIGHLIGHT_MAX_CLIPS = 5
+TOP_RALLY = "top_rally.mp4"
+HIGHLIGHT_PAD_S = 1.5      # lead-in before the first hit and follow-through after the last
 
 
-def build_highlights(sdir: Path) -> Path | None:
-    """Concat the top HIGHLIGHT_MAX_CLIPS rally clips (longest rallies first,
-    by hit count) into one highlight reel. Returns the output path, or None
-    if there are no rally clips to work with. Clips already share codec/params
-    (all cut with `-c copy` from the same source video), so a concat-demuxer
-    stream copy is safe and avoids a lossy re-encode."""
-    ev_f = sdir / "events.json"
-    if not ev_f.exists():
+def top_rally_index(rallies: list[dict], outcomes: list[dict]) -> int | None:
+    """The rally with the most hits (the longer one on a tie), skipping any the user said was no point."""
+    real = [i for i in range(len(rallies)) if not (i < len(outcomes) and outcomes[i].get("not_point"))]
+    return max(real, key=lambda i: (rallies[i]["hits"], rallies[i]["end"] - rallies[i]["start"]), default=None)
+
+
+def build_top_rally(sdir: Path) -> Path | None:
+    """One clip of the best rally, for sharing: cut exactly (re-encoded, so it doesn't start at some
+    earlier keyframe) and with its sound. None when there is no rally or no video."""
+    rallies = load_json(sdir / "events.json").get("rallies") or []
+    i = top_rally_index(rallies, load_json(sdir / "points.json").get("outcomes") or [])
+    if i is None or not (sdir / "video.mp4").exists():
         return None
-    rallies = load_json(ev_f).get("rallies", [])
-    ranked = sorted(range(len(rallies)), key=lambda i: rallies[i]["hits"], reverse=True)
-    clips = [sdir / "clips" / f"rally_{i:02d}.mp4" for i in ranked[:HIGHLIGHT_MAX_CLIPS]]
-    clips = [c for c in clips if c.exists()]
-    if not clips:
-        return None
-    out = sdir / "highlights.mp4"
-    listfile = sdir / "highlights_list.txt"
-    # concat-demuxer quoting: a literal ' inside '...' is written as '\''.
-    # Without this any path containing an apostrophe (e.g. "Eric's MacBook")
-    # truncates the filename and ffmpeg fails with "Impossible to open".
-    listfile.write_text("\n".join(
-        "file '" + str(c.resolve()).replace("'", "'\\''") + "'" for c in clips))
+    start = max(0.0, rallies[i]["start"] - HIGHLIGHT_PAD_S)
+    seek = ["-ss", f"{start:.2f}", "-t", f"{rallies[i]['end'] + HIGHLIGHT_PAD_S - start:.2f}"]
+    sound = (sdir / "audio.wav").exists()
+    out, tmp = sdir / TOP_RALLY, sdir / f".{TOP_RALLY}"
     try:
-        _run(["ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", str(listfile),
-              "-c", "copy", str(out)])
+        _run(["ffmpeg", "-y", *seek, "-i", str(sdir / "video.mp4"),
+              *([*seek, "-i", str(sdir / "audio.wav"), "-map", "0:v", "-map", "1:a", "-c:a", "aac", "-b:a", "96k"] if sound else []),
+              "-c:v", "libx264", "-preset", "fast", "-crf", "21", "-pix_fmt", "yuv420p",
+              "-movflags", "+faststart", "-f", "mp4", str(tmp)])
+        tmp.replace(out)        # the file existing means it is complete
     finally:
-        listfile.unlink(missing_ok=True)
+        tmp.unlink(missing_ok=True)
     return out
+
+
+def frame_at(sdir: Path, t: float) -> bytes | None:
+    """One JPEG from `t` seconds in (the last frame when t is past the end)."""
+    video = sdir / "video.mp4"
+    if not video.exists():
+        return None
+    end = load_json(sdir / "ingest.json").get("duration") or probe_video(video)["duration"]
+    try:
+        proc = subprocess.run(["ffmpeg", "-loglevel", "error", "-ss", f"{max(0.0, min(t, end - 0.1)):.2f}", "-i", str(video),
+                               "-frames:v", "1", "-q:v", "3", "-f", "mjpeg", "-"], capture_output=True)
+    except FileNotFoundError as e:
+        raise _tool_missing("ffmpeg") from e
+    return proc.stdout or None
+
+
+def finish_ingest(sdir: Path) -> None:
+    """The video is ready: start the analysis if the court was marked meanwhile, else wait for the taps."""
+    import calibration      # it needs jobs, which needs this module
+    with calibration.LOCK:
+        if not calibration.apply_pending(sdir):
+            set_status(sdir, "ingest", "done")
 
 
 def ingest(sdir: Path, raw: Path) -> None:
@@ -208,7 +229,7 @@ def ingest(sdir: Path, raw: Path) -> None:
         _run(["ffmpeg", "-y", "-i", str(video), "-vframes", "1", "-q:v", "3",
               str(sdir / "frame0.jpg")])
         atomic_write_json(sdir / "ingest.json", probe_video(video))
-        set_status(sdir, "ingest", "done")
+        finish_ingest(sdir)
     except Exception as e:
         log.exception("ingest failed for %s", sdir.name)
         msg = _friendly_error(str(e))

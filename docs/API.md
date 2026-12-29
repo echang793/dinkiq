@@ -10,7 +10,7 @@ every route has exactly one `### `METHOD /path`` heading, using the app's parame
   `POST /login` (`{password}` → `204` + a 90-day HttpOnly cookie; `401` wrong, `429` after ten
   wrong in 5 minutes) sets, or HTTP Basic with that password (any username), unless it is
   genuinely local. Unauthenticated → `401 {"detail"}`, never `WWW-Authenticate`; page loads get
-  the login page, also `401`. Public: the manifest and the icon/launch-image PNGs. The Host
+  the login page, also `401`. Public: the manifest, the icon/launch-image PNGs and the (empty) Share-menu shortcut. The Host
   header is never trusted on its own.
 - **Errors.** `HTTPException`s are `{"detail": "message"}`; validation failures are `422`
   `{"detail": [{loc, msg, type, input}...]}`. Bulk endpoints answer `200` with an
@@ -45,6 +45,12 @@ server refuse early: `413` over 6 GB, `507` if it won't fit with a 2 GB disk res
 `session_id` makes this a *replacement* for that session (`404` unknown, `400` malformed,
 `409` still processing). `429` when 6 uploads are already open (idle ones are reclaimed).
 
+### `GET /upload-token` → `{token}`
+A key that can only `POST /upload/quick`; for the iPhone Share-menu shortcut. Changes with the password.
+### `POST /upload/quick`
+A whole video as one raw request body (`?filename=…&match_type=singles|doubles`), for clients that can't
+send chunks. Accepts `Authorization: Bearer <upload token>`. Same limits as the chunked upload. Answers
+like `finish`, plus a `message` to show.
 ### `GET /upload/{upload_id}`
 → `{upload_id, offset}` — bytes stored so far; ask this after a dropped connection.
 `404` unknown/expired (partials expire after 24 h).
@@ -79,10 +85,11 @@ Newest first. Optional filters: `label`, `opponent` (case-insensitive substrings
  "stage": "done", "state": "done", "overall": 1.0,
  "kitchen_pct": 31.2, "avg_rally_hits": 6.1, "dupr_band": 3.5, "dupr_confidence": 0.45}
 ```
-The last four appear only when `stage == "done"`; `queue_position` appears while queued.
+`needs` is what the session is waiting on the user for: `"calibrate"`, `"review"` (with `unreviewed`, the number
+of rallies with no result) or `null`. The last four appear only when `stage == "done"`; `queue_position` appears while queued.
 
 ### `GET /session/{sid}`
-Status fields + `meta` + whichever of `metrics`, `events`, `hits`, `shots`, `points`, `dupr` exist
+Status fields + `meta`, `video_duration` (s), `calibration_pending: true` while early taps wait, + whichever of `metrics`, `events`, `hits`, `shots`, `points`, `dupr` exist
 (an unreadable artifact is simply omitted). While processing: `progress` (0–1 in stage),
 `overall` (0–1), `eta_seconds`; `queue_position` while queued.
 
@@ -132,12 +139,13 @@ meta. `played_at` must be a real `YYYY-MM-DD` (`""` clears it). `context` ∈
 this is how `known_dupr` and `context` are unset); a field not sent is left alone.
 
 ### `PATCH /session/{sid}/points/{idx}`
-`{winner: "my_team"|"opp_team"|"unknown", unforced_error?: bool}` — override a detected rally
+`{winner: "my_team"|"opp_team"|"unknown"|"not_point", unforced_error?: bool}` — override a detected rally
 winner; recomputes the points summary and the serve-placement / shot-type breakdowns
 (`404` index out of range). The fix is stored in `corrections.json`, keyed by the rally's start
 time, so a recalibration or reprocess **re-applies** it to the freshly detected rallies (a
 correction whose rally no longer exists is dropped). Corrected rows carry `corrected: true` and
-the heuristic's own answer as `auto_winner` / `auto_unforced_error`.
+the heuristic's own answer as `auto_winner` / `auto_unforced_error`. `not_point` (a practice hit, a stray
+sound) is stored as `winner: "unknown", not_point: true` and counts toward nothing.
 
 ### `DELETE /session/{sid}/points/{idx}`
 Undo a correction: the rally goes back to what the analysis said. Idempotent — a rally that was
@@ -147,23 +155,26 @@ never corrected comes back unchanged (`404` index out of range). Returns the new
 `{note}` (≤500 chars; empty removes it) → `{clip_notes}`.
 
 ### `GET /session/{sid}/clip/{n}` → rally clip MP4 (`n` indexes `events.rallies`)
-### `GET /session/{sid}/frame` → first-frame JPEG (calibration backdrop)
+### `GET /session/{sid}/frame` → JPEG of the first frame, or of `?t=` seconds in (calibration backdrop)
 ### `POST /session/{sid}/highlights`
-Build the reel of the top rallies **in the background**: `202 {state:"building"}` while it runs,
-`200 {state:"ready"}` if it already exists (a second call never starts a second build). `409` unless
-`done`.
+Make the shareable clip **in the background**: the ONE best rally (most hits, longer on a tie; never one
+marked "not a point"), cut exactly, with sound. `202 {state:"building"}` while it runs, `200
+{state:"ready"}` if it exists. `409` unless `done`.
 ### `GET /session/{sid}/highlights/status` → `{state: none|building|ready|error, error}`
-`ready` means the file exists, so a recalibration (which deletes the reel) resets it to `none`.
 ### `GET /session/{sid}/highlights.mp4`
-The reel. If it hasn't been built yet this still builds it inline (kept for plain links); the app
-uses `POST` + `status` instead. Cached until recalibration. `409` unless `done`; `404` if there are
-no clips.
+The clip; built inline if it doesn't exist yet. Cached until recalibration. `409` unless `done`; `404`
+when there are no rallies.
 ### `GET /session/{sid}/report.pdf` → one-page PDF (`409` unless `done`)
 ### `GET /session/{sid}/card.png` → shareable stat card (`409` unless `done`)
 
 ### `GET /session/{sid}/video`
 The whole normalized match video, with HTTP `Range` support (`206`) so a player can seek straight
 to a rally. `404` until ingest has produced it.
+
+### `GET /session/{sid}/gist`
+The short version: `{takeaway, detail, clips[≤3]{start,end,rally,label,why}, drill|null, unreviewed}`.
+Leads with the score once four rallies are called, otherwise with the best rally; mentions position only
+when it was measured during live play. `unreviewed` = rallies with no result yet. `409` unless `done`.
 
 ### `GET /session/{sid}/moments`
 Seekable windows into the full video behind each headline number, by kind:
@@ -192,8 +203,11 @@ singles or missing data; `409` unless `done`.
 ```json
 {"corners_px": [[x,y],[x,y],[x,y],[x,y]],
  "kitchen_px": [[x,y],[x,y],[x,y],[x,y]],
- "self_px": [x,y], "partner_px": [x,y]}
+ "self_px": [x,y], "partner_px": [x,y], "self_t": 12.5, "partner_t": 12.5, "frame_size": [3840,2160]}
 ```
+`self_t`/`partner_t`: the second each player tap was made at (default 0). `frame_size`: the size of the
+picture the taps were made on, when it isn't the analysed video; they are scaled. While the video is
+still being prepared the taps are kept and the analysis starts by itself: `{ok, pending: true}`.
 Click order for both quads: far-left, far-right, near-right, near-left. Corner coordinates
 may lie outside the frame; every point must be `[x, y]`, finite and within ±20 000 px
 (`422` otherwise — `NaN`/`Infinity` are rejected). `kitchen_px` is optional but improves

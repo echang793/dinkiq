@@ -120,7 +120,8 @@ def _errors(outcomes: list[dict]) -> dict:
     direction was recorded."""
     counts = {"net": 0, "long": 0, "wide": 0, "unknown": 0}
     for o in outcomes:
-        if o.get("unforced_error") and o.get("last_hitter") in MY_TEAM and _team(o.get("winner")) == "opp_team":
+        if (o.get("unforced_error") and _team(o.get("winner")) == "opp_team"
+                and (o.get("last_hitter") in MY_TEAM or o.get("corrected"))):
             k = o.get("error_kind")
             counts[k if k in counts else "unknown"] += 1
     return {**counts, "total": sum(counts.values())}
@@ -210,7 +211,7 @@ def moments(events: dict, points: dict, shots: dict) -> dict[str, list[dict]]:
         elif w == "opp_team":
             out["lost"].append(_rally_moment(i, r))
         if o.get("unforced_error"):
-            who = "your error" if o.get("last_hitter") in MY_TEAM else "opponent's error"
+            who = "your error" if w == "opp_team" else "opponent's error"
             out["unforced_errors"].append(_rally_moment(i, r, f" · {who}"))
     if rallies:
         i = max(range(len(rallies)), key=lambda k: rallies[k].get("hits") or 0)

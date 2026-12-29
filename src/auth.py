@@ -26,6 +26,7 @@ from fastapi import Request
 COOKIE = "dinkiq_session"
 SESSION_S = 90 * 86400
 RENEW_AFTER_S = 7 * 86400        # a visit this long after the cookie was issued starts the 90 days again
+QUICK_UPLOAD = "/api/upload/quick"
 MAX_BODY = 4096                  # the login endpoint reads bodies from strangers
 
 # Guessing is limited for everyone together: behind the funnel there is no trustworthy client address
@@ -39,8 +40,9 @@ PASSWORD: bytes | None = None    # None = no login at all (development)
 SESSION_SECRET: bytes = b""
 PUBLIC_HOST: str | None = None
 
-# iOS fetches the home-screen icon, launch image and manifest with no credentials
-PUBLIC_ASSET = re.compile(r"/manifest\.webmanifest|/static/(?:icons|splash)/[A-Za-z0-9_-]+\.png")
+# iOS fetches the home-screen icon, launch image and manifest with no credentials, and hands a tapped
+# shortcut (which holds no address or key) to another app the same way
+PUBLIC_ASSET = re.compile(r"/manifest\.webmanifest|/static/shortcut/send-to-dinkiq\.shortcut|/static/(?:icons|splash)/[A-Za-z0-9_-]+\.png")
 
 LOCAL_PEERS = ("127.0.0.1", "::1")
 LOCAL_HOSTS = ("127.0.0.1", "localhost", "[::1]")
@@ -148,6 +150,18 @@ def token_expiry(token: str, now: float) -> int | None:
     return int(expiry) if int(expiry) > now else None
 
 
+def upload_token() -> str:
+    """A key that can only add a video (POST QUICK_UPLOAD), for the iPhone Share-menu shortcut: safer to
+    leave lying in a shortcut than the password. Changes with the password."""
+    return _sign("upload-only")
+
+
+def _is_quick_upload(request: Request) -> bool:
+    scheme, _, token = request.headers.get("authorization", "").partition(" ")
+    return (request.method == "POST" and request.scope["path"] == QUICK_UPLOAD and scheme == "Bearer"
+            and hmac.compare_digest(token.strip().encode(), upload_token().encode()))
+
+
 def set_session_cookie(request: Request, response) -> None:
     # Caddy sees plain HTTP from the funnel and reports that, so the public hostname is what says "HTTPS"
     https = (request.headers.get("x-forwarded-proto") == "https"
@@ -167,7 +181,7 @@ def is_public(request: Request) -> bool:
 
 def authorize(request: Request) -> tuple[bool, bool]:
     """(allowed, cookie is due for renewal)."""
-    if PASSWORD is None or is_public(request) or is_local_request(request):
+    if PASSWORD is None or is_public(request) or is_local_request(request) or _is_quick_upload(request):
         return True, False
     now = time.time()
     expiry = token_expiry(request.cookies.get(COOKIE, ""), now)

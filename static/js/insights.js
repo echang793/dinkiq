@@ -20,16 +20,54 @@ function resetInsights() {
   v.pause(); v.removeAttribute('src');
   try { v.load(); } catch (e) {}
   hlReset();
+  $('gistCard').hidden = true; homeMatchPlayer(); showAllStats(DEMO);
+}
+
+/* ---------------- the short version ----------------
+   What to take from the match, a few clips worth watching, one drill. Everything else is one tap away. */
+let gistClips = [];
+function showAllStats(on) {
+  $('allStats').hidden = !on;
+  $('allBtn').setAttribute('aria-expanded', String(on));
+  $('allBtn').textContent = on ? 'Hide the full stats' : 'See all stats';
+  $('allBtn').hidden = DEMO;
+}
+async function loadGist() {
+  const mine = sid;
+  let g;
+  try { g = await api('/session/' + mine + '/gist'); } catch (e) { showAllStats(true); return; }
+  if (sid !== mine) return;
+  gistClips = g.clips;
+  const d = lastSession && lastSession.dupr;
+  const level = d && d.available ? '<p class="gistlvl">Your play resembles <b>~' + fmtBand(d.band) + '</b> (likely ' + fmtBand(d.band_low) + '–' + fmtBand(d.band_high) + ') · ' +
+    CONF_WORDS[confLevel(d)][0].toLowerCase() + (d.calibrated ? '' : ', uncalibrated') + '</p>' : '';
+  $('gistBody').innerHTML = '<p class="gistlead">' + esc(g.takeaway) + '</p><p class="gistwhy">' + esc(g.detail) + '</p>' + level +
+    (g.unreviewed ? '<div class="needrow"><span>' + (g.unreviewed === 1 ? '1 rally has' : g.unreviewed + ' rallies have') + ' no result yet. Watch and tap who won.</span><button onclick="goReview()">Review</button></div>' : '') +
+    (g.clips.length ? '<h3>Worth watching</h3><div id="gistPlayer"></div>' + g.clips.map((c, i) =>
+      '<button type="button" class="mrow" id="gc' + i + '" onclick="playGist(' + i + ')"><span><b>' + esc(c.why) + '</b><br><span class="mut">' + esc(c.label) + '</span></span><span class="play">▶ watch</span></button>').join('') : '') +
+    (g.drill ? '<h3>Practice this</h3><div class="coach">' + tipSVG + '<span><b>' + esc(g.drill.name) + '</b> · ' + esc(g.drill.reps) + '<br>' + esc(g.drill.description) + '</span></div>' : '');
+  $('gistCard').hidden = false;
+}
+// one player, shared: it moves to where it was asked for
+function homeMatchPlayer() { $('matchHome').after($('matchWrap')); }
+function playGist(i) {
+  const c = gistClips[i];
+  if (!c) return;
+  closeMoments();
+  $('gistPlayer').append($('matchWrap'));
+  document.querySelectorAll('.mrow').forEach(el => el.classList.remove('playing'));
+  $('gc' + i).classList.add('playing');
+  seekWindow(c.start, c.end);
 }
 
 function loadInsights(s) {
   resetInsights();
   renderTimeline();
   if (DEMO) return;
-  loadChanges(); loadAnalytics(); loadMoments(); loadHlStatus();
+  loadGist(); loadChanges(); loadAnalytics(); loadMoments(); loadHlStatus();
 }
 // a correction changes who won, which everything below is derived from
-function refreshDerived() { renderTimeline(); if (!DEMO) { loadMoments(); loadAnalytics(); } }
+function refreshDerived() { renderTimeline(); if (!DEMO) { loadGist(); loadMoments(); loadAnalytics(); } }
 
 /* ---------------- since last time ---------------- */
 async function loadChanges() {
@@ -139,6 +177,7 @@ function renderTimeline() {
   tlNow = -1;
 }
 function seekRally(i) {
+  homeMatchPlayer();
   const r = lastSession.events.rallies[i];
   queueOn = false; momentKind = null; $('momentPanel').innerHTML = '';
   seekWindow(Math.max(0, r.start - 1.5), r.end + 1.5);
@@ -195,6 +234,7 @@ async function loadMoments() {
 function showMoments(kind) {
   if (!moments || !(moments[kind] || []).length) return;
   momentKind = kind; queueOn = false;
+  homeMatchPlayer();
   showMomentsList();
   $('matchWrap').scrollIntoView({ behavior: noMotion() ? 'auto' : 'smooth', block: 'center' });
   playMoment(0, false);
@@ -224,15 +264,13 @@ function closeMoments() {
   const v = $('matchVideo'); v.pause(); playUntil = null;
 }
 
-/* ---------------- highlight reel: build in the background, then share ---------------- */
+/* ---------------- the best rally as one clip: made in the background, then shared ---------------- */
 let hl = { sid: null, state: 'none', file: null };
 function hlReset() { hl = { sid: null, state: 'none', file: null }; hlLabel(); }
 function hlLabel() {
-  const txt = { none: 'Make highlight reel', building: 'Building highlight reel…',
-                ready: 'Share highlight reel', error: 'Highlight reel failed — retry' }[hl.state];
-  const btn = $('hlBtn'), menu = $('hlMenu');
-  if (btn) { btn.textContent = txt; btn.disabled = hl.state === 'building'; }
-  if (menu) { menu.textContent = hl.state === 'none' ? 'Highlight reel' : txt; menu.disabled = hl.state === 'building'; }
+  const txt = { none: 'Share top rally', building: 'Making the clip…',
+                ready: 'Ready: share top rally', error: 'Clip failed, try again' }[hl.state];
+  ['hlBtn', 'hlMenu', 'hlGist'].forEach(id => { $(id).textContent = txt; $(id).disabled = hl.state === 'building'; });
 }
 async function loadHlStatus() {
   const mine = sid;
@@ -242,7 +280,7 @@ async function loadHlStatus() {
   } catch (e) {}
 }
 async function highlightsClick() {
-  if (DEMO) { toast('Highlight reel needs the live backend'); return; }
+  if (DEMO) { toast('Sharing a clip needs the live backend'); return; }
   if (hl.sid === sid && hl.state === 'ready') return openHighlights();
   if (hl.state === 'building') return;
   const mine = sid;
@@ -261,20 +299,20 @@ async function highlightsClick() {
     // fetch it now, so the Share tap that follows is still inside the browser's user-gesture window
     try {
       const blob = await (await fetch(BASE + '/api/session/' + mine + '/highlights.mp4')).blob();
-      if (sid === mine) hl.file = new File([blob], 'dinkiq-highlights.mp4', { type: 'video/mp4' });
+      if (sid === mine) hl.file = new File([blob], 'dinkiq-top-rally.mp4', { type: 'video/mp4' });
     } catch (e) {}
-    hlLabel(); toast('Highlight reel ready — tap Share');
+    hlLabel(); toast('Your top rally is ready. Tap Share again.');
   } catch (e) {
     if (sid === mine) { hl = { sid: mine, state: 'error', file: null }; hlLabel(); }
-    toast('Highlight reel failed: ' + e, true);
+    toast('Could not make the clip: ' + e, true);
   }
 }
 async function openHighlights() {
   const url = BASE + '/api/session/' + sid + '/highlights.mp4';
   try {
     let f = hl.file;
-    if (!f) { const blob = await (await fetch(url)).blob(); f = hl.file = new File([blob], 'dinkiq-highlights.mp4', { type: 'video/mp4' }); }
-    if (navigator.canShare && navigator.canShare({ files: [f] })) { await navigator.share({ files: [f], title: 'My DinkIQ highlights' }); return; }
+    if (!f) { const blob = await (await fetch(url)).blob(); f = hl.file = new File([blob], 'dinkiq-top-rally.mp4', { type: 'video/mp4' }); }
+    if (navigator.canShare && navigator.canShare({ files: [f] })) { await navigator.share({ files: [f], title: 'My top rally' }); return; }
   } catch (e) { if (e && e.name === 'AbortError') return; }
   window.open(url, '_blank');
 }

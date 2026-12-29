@@ -88,6 +88,7 @@ def test_images_and_pdfs_are_not_compressed():
     assert webutil.should_gzip("/api/session/x/card.png") is False
     assert webutil.should_gzip("/api/session/x/report.pdf") is False
     assert webutil.should_gzip("/api/session/x/highlights.mp4") is False
+    assert webutil.should_gzip("/api/session/x/video") is False        # seeking needs Range
     assert webutil.should_gzip("/api/session/x/clip/3") is False
     assert webutil.should_gzip("/api/sessions") is True
     assert webutil.should_gzip("/api/session/x") is True

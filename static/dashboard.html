@@ -100,6 +100,7 @@ body{margin:0;background:#060c1a}
 
   <section class="screen on" id="home" aria-label="Film Room">
     <h1 class="sr">Film Room</h1>
+    <div class="card" id="needCard" hidden><h2>Needs you</h2><div id="needList"></div></div>
     <div class="card">
       <h2>New session</h2>
       <div id="focusReminder" style="display:none;margin-bottom:12px"></div>
@@ -120,6 +121,9 @@ body{margin:0;background:#060c1a}
         <details><summary>Skip the wait next time</summary>On your iPhone: Settings → Camera → Formats → <b>Most Compatible</b>. New videos then need no converting. Already filmed one? Save it to Files and use Choose Files.</details>
       </div>
       <div id="upWarn"></div>
+      <div class="needrow" id="checkRow"><span><b>About to play?</b> Record a few seconds from your tripod and check the spot first.</span>
+        <button class="ghost" onclick="startCameraCheck()">Check camera</button></div>
+      <input type="file" id="fileCheck" aria-label="Choose a short test clip" accept="video/*" style="display:none">
     </div>
     <details class="card fold" id="filmGuide">
       <summary><h2>How to film a session</h2></summary>
@@ -156,10 +160,10 @@ body{margin:0;background:#060c1a}
   </section>
 
   <section class="screen" id="calib" aria-label="Calibrate the court">
-    <h1 class="sr">Calibrate the court</h1>
+    <h1 class="sr">Mark the court</h1>
     <span class="back" onclick="goHome()" tabindex="0" role="button"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 12H5M12 19l-7-7 7-7"/></svg> Sessions</span>
     <div class="card" id="calCard">
-      <h2>Calibrate the court</h2>
+      <h2 id="calTitle">Mark the court</h2>
       <div class="steps" id="calSteps" aria-hidden="true"></div>
       <div class="calhint" id="calHint" aria-live="polite"></div>
       <div class="calwrap" id="calWrap">
@@ -169,6 +173,10 @@ body{margin:0;background:#060c1a}
           <span id="calMiniText"></span>
           <button class="ghost sm" onclick="undoCal()">Undo</button>
           <button class="sm" onclick="setCalFull(false)">Done</button>
+        </div>
+        <div class="caltime" id="calTime" hidden>
+          <input type="range" id="calT" min="0" max="1" step="0.5" value="0" aria-label="Moment in the video" oninput="calSeek(this.value)">
+          <span id="calTText">0:00</span>
         </div>
         <div class="caltools" role="group" aria-label="Zoom and pan">
           <button class="ghost" onclick="calZoom(1.5)" aria-label="Zoom in">+</button>
@@ -185,6 +193,7 @@ body{margin:0;background:#060c1a}
         <button class="ghost sm" id="calReuseBtn" onclick="reuseLastCalibration()" style="display:none">Use last calibration</button>
         <button id="calGo" onclick="submitCal()" disabled>Analyze session →</button>
       </div>
+      <div id="calVerdict" role="status" hidden></div>
       <p class="n" id="calHelp"></p>
     </div>
   </section>
@@ -222,13 +231,20 @@ body{margin:0;background:#060c1a}
           <div class="rmenu" id="rMenu" role="menu" hidden>
             <button class="ghost" role="menuitem" onclick="downloadStatCard()">Stat card (image)</button>
             <button class="ghost" role="menuitem" onclick="downloadReport()">Report (PDF)</button>
-            <button class="ghost" role="menuitem" id="hlMenu" onclick="highlightsClick()">Highlight reel</button>
+            <button class="ghost" role="menuitem" id="hlMenu" onclick="highlightsClick()">Share top rally</button>
             <button class="ghost" role="menuitem" onclick="startCalib(lastSession && lastSession.meta && lastSession.meta.match_type)">Recalibrate</button>
             <button class="ghost" role="menuitem" onclick="reanalyze()">Re-analyze</button>
           </div>
         </div>
       </div>
     </div>
+    <div class="card" id="gistCard" hidden>
+      <h2>The short version</h2>
+      <div id="gistBody"></div>
+      <button class="ghost" id="hlGist" onclick="highlightsClick()" style="margin-top:16px">Share top rally</button>
+    </div>
+    <button class="ghost allbtn" id="allBtn" aria-expanded="false" aria-controls="allStats" onclick="showAllStats($('allStats').hidden)">See all stats</button>
+    <div id="allStats" hidden>
     <div class="herowrap">
       <div class="hero" id="duprHero">
         <div class="k">Skill estimate</div>
@@ -274,13 +290,14 @@ body{margin:0;background:#060c1a}
     </div>
     <div class="card" id="rallyCard">
       <div class="cardhead"><h2>Rallies</h2>
-        <button class="ghost sm" id="hlBtn" onclick="highlightsClick()">Make highlight reel</button></div>
+        <button class="ghost sm" id="hlBtn" onclick="highlightsClick()">Share top rally</button></div>
       <div class="grid" id="rallyStats"></div>
       <div id="timelineWrap" style="display:none">
         <div class="heatnote" style="margin:16px 0 8px">Match timeline: tap a rally to watch it · green won · red lost · grey unclear</div>
         <div class="tl" id="rallyTimeline" role="group" aria-label="Rally timeline"></div>
       </div>
       <div class="chips" id="momentChips" role="group" aria-label="Show me the moments"></div>
+      <span id="matchHome" hidden></span>
       <div id="matchWrap" style="display:none">
         <video id="matchVideo" controls playsinline preload="none"></video>
         <div id="momentPanel" aria-live="polite"></div>
@@ -358,6 +375,7 @@ body{margin:0;background:#060c1a}
       </div>
       <div id="h2hBox" style="display:none;margin-top:14px"></div>
         </details>
+    </div>
   </section>
 
   <section class="screen" id="sessions">
@@ -475,6 +493,26 @@ body{margin:0;background:#060c1a}
   </section>
 
 </div>
+<div class="upstrip" id="upStrip" role="status" hidden>
+  <i id="upStripBar"></i><span id="upStripText"></span>
+  <button class="sm" id="upStripMark" onclick="markCourt()">Mark the court</button>
+  <button class="ghost sm" id="upStripStop" onclick="cancelUpload()">Cancel</button>
+</div>
+<div class="review" id="review" role="dialog" aria-modal="true" aria-label="Review rallies" hidden>
+  <div class="rvtop"><button class="ghost" onclick="closeReview()">Done</button><span id="rvInfo" aria-live="polite"></span><b id="rvCount"></b></div>
+  <div class="upbar"><i id="rvBar"></i></div>
+  <video id="rvVideo" playsinline muted preload="auto" onclick="rvPlay()" aria-label="The rally; tap to replay"></video>
+  <p class="rvask">Who won it? <button class="linkbtn" onclick="rvPlay()">Replay</button></p>
+  <div class="rvgrid">
+    <button class="win" data-call="won" onclick="rvCall('won')">I won it</button>
+    <button class="loss" data-call="lost" onclick="rvCall('lost')">They won it</button>
+    <button class="win" data-call="won_ue" onclick="rvCall('won_ue')">Their error</button>
+    <button class="loss" data-call="lost_ue" onclick="rvCall('lost_ue')">My error</button>
+  </div>
+  <div class="rvmore"><button class="ghost" id="rvBack" onclick="rvPrev()">← Back</button>
+    <button class="ghost" data-call="not_point" onclick="rvCall('not_point')">Not a point</button>
+    <button class="ghost" onclick="rvNext()">Skip →</button></div>
+</div>
 <canvas id="fxCourt"></canvas>
 <div id="fxGrid"></div>
 <div class="scanfx"></div>
@@ -507,6 +545,7 @@ body{margin:0;background:#060c1a}
       <select id="setHand" style="width:100%"><option value="">Not set</option><option value="right">Right-handed</option><option value="left">Left-handed</option></select></div>
     <div class="fld" style="margin-top:12px"><label for="setFx">Visual effects</label>
       <select id="setFx" style="width:100%"><option value="auto">Automatic (off on phones)</option><option value="on">Always on</option><option value="off">Off</option></select></div>
+    <details class="sharehow" ontoggle="if (this.open) loadShareSetup()"><summary>Send videos from the Photos Share menu</summary><div id="shareSetup"></div></details>
     <div class="btnrow" style="display:flex;gap:9px;margin-top:18px;justify-content:flex-end">
       <button type="button" class="ghost" onclick="closeSettings()">Cancel</button>
       <button type="submit">Save</button>
@@ -517,6 +556,7 @@ body{margin:0;background:#060c1a}
 
 <script src="static/js/core.js?v={{V}}"></script>
 <script src="static/js/picker.js?v={{V}}"></script>
+<script src="static/js/localvideo.js?v={{V}}"></script>
 <script src="static/js/upload.js?v={{V}}"></script>
 <script src="static/js/processing.js?v={{V}}"></script>
 <script src="static/js/calgeom.js?v={{V}}"></script>
@@ -524,6 +564,7 @@ body{margin:0;background:#060c1a}
 <script src="static/js/results.js?v={{V}}"></script>
 <script src="static/js/rallies.js?v={{V}}"></script>
 <script src="static/js/insights.js?v={{V}}"></script>
+<script src="static/js/review.js?v={{V}}"></script>
 <script src="static/js/session_meta.js?v={{V}}"></script>
 <script src="static/js/sessions.js?v={{V}}"></script>
 <script src="static/js/trends.js?v={{V}}"></script>

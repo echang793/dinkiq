@@ -61,6 +61,7 @@ async function showResults(s) {
   renderDupr(s.dupr);
   updateDq();
   loadInsights(s);
+  if (!DEMO) markSeen(s.session_id || sid);
 }
 
 /* ---- DUPR reveal ---- */
@@ -252,7 +253,7 @@ function renderPoints(pt, ev) {
   if (has(pt.points_won)) cards += statCard(pt.points_won, 'points won');
   if (has(pt.points_lost)) cards += statCard(pt.points_lost, 'points lost');
   if (has(pt.win_pct)) cards += statCard(pt.win_pct + '<small>%</small>', 'win rate<span class="n">of ' + pt.points_scored + ' point' + (pt.points_scored === 1 ? '' : 's') + '</span>');
-  if (has(pt.unforced_errors)) cards += statCard(pt.unforced_errors, 'unforced errors');
+  if (has(pt.unforced_errors)) cards += statCard((pt.outcomes || []).filter(o => o.unforced_error && isOppTeam(o.winner)).length, 'your unforced errors');
   $('pointStats').innerHTML = cards || '<div class="empty">Not enough scored rallies to tally points.</div>';
   animateStats($('pointStats'));
   const bars = [['serve_win_pct','Serve points won'],['return_win_pct','Return points won']]
@@ -282,7 +283,7 @@ function renderPoints(pt, ev) {
     const fixBtns = (i, o) => DEMO ? '' :
       '<span class="ptfix" onclick="event.stopPropagation()"><select class="fixsel" aria-label="Fix the result of rally ' + (i + 1) + '" onchange="fixPoint(' + i + ', this)">' +
       '<option value="">Fix…</option><option value="won">I won it</option><option value="won_ue">I won — their error</option>' +
-      '<option value="lost">I lost it</option><option value="lost_ue">I lost — my error</option><option value="unclear">Unclear</option>' +
+      '<option value="lost">I lost it</option><option value="lost_ue">I lost — my error</option><option value="unclear">Unclear</option><option value="not_point">Not a point</option>' +
       (o.corrected ? '<option value="undo">Undo my fix</option>' : '') + '</select></span>';
     note += '<div class="outcomes">' + outs.map((o, i) => {
       const ev2 = ev && ev.rallies && ev.rallies[i];

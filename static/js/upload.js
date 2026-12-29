@@ -16,18 +16,6 @@ drop.ondrop = e => { e.preventDefault(); drop.classList.remove('on'); if (!uploa
 function fmtMB(b){ return (b/1048576).toFixed(1) + ' MB'; }
 const UPLOAD_MAX_GB = 6;   // the server's MAX_UPLOAD_BYTES; tests/test_video_picker.py keeps them in step
 const UPLOAD_MAX_BYTES = UPLOAD_MAX_GB * 1024 ** 3;
-// duration from the file's own metadata, without uploading anything; null when the browser can't tell
-function probeDuration(f) {
-  return new Promise(resolve => {
-    const v = document.createElement('video'), url = URL.createObjectURL(f);
-    const end = d => { URL.revokeObjectURL(url); v.removeAttribute('src'); resolve(d); };
-    v.preload = 'metadata'; v.muted = true;
-    v.onloadedmetadata = () => end(isFinite(v.duration) ? v.duration : null);
-    v.onerror = () => end(null);
-    setTimeout(() => end(null), 4000);
-    v.src = url;
-  });
-}
 async function doUpload(f) {
   const ok = /\.(mp4|mov|m4v)$/i.test(f.name);
   const refuse = msg => { releaseScreen(); toast(msg, true); };
@@ -37,28 +25,71 @@ async function doUpload(f) {
   uploading = true;
   drop.classList.add('busy');
   $('dropTitle').textContent = 'Checking your video'; $('dropSub').textContent = f.name;   // reading its length can take seconds
-  const dur = await probeDuration(f);
-  if (dur != null && dur < 45) toast('That clip is only ' + Math.round(dur) + ' s long. A rating needs a few minutes of play, so expect "not enough data".', true);
+  // the same local copy gives the length now and the frames to mark the court on while this uploads
+  const local = DEMO ? null : await openLocalVideo(f);
+  if (local && local.duration != null && local.duration < 45) toast('That clip is only ' + Math.round(local.duration) + ' s long. A rating needs a few minutes of play, so expect "not enough data".', true);
   $('dropTitle').textContent = 'Uploading';
   $('dropSub').textContent = f.name;
   $('upBarWrap').style.display = 'block'; $('upMeta').style.display = 'flex';
   $('upName').textContent = f.name; $('upWarn').innerHTML = '';
+  const job = upJob = { sid: null, body: null, local, mt: matchType, pct: 0 };
+  const end = () => { uploading = false; resetDrop(); };
+  const drop_ = () => { end(); if (local) local.close(); if (upJob === job) upJob = null; upStrip(); };
   const done = r => {
-    uploading = false;
-    sid = r.session_id;
+    job.sid = r.session_id;
     let notes = '';
     if (r.warning) notes += '<div class="warnbox">⚠ ' + esc(r.warning) + '</div>';
     // shown only when the source was bigger than the 720p30 pipeline can use
     if (r.capture_hint) notes += '<div class="coach" style="margin-top:8px">' + tipSVG +
       '<span>' + esc(r.capture_hint) + '</span></div>';
     $('upWarn').innerHTML = notes;
+    if (job.body) { end(); sendTaps(job); return; }
+    if (local) { end(); upStrip(); return; }          // still being marked: Analyze sends it
+    uploading = false; upJob = null; upStrip();
+    sid = r.session_id;
     $('dropTitle').textContent = 'Preparing video';
     $('dropSub').textContent = 'extracting frames…';
     waitFor(s => s.stage === 'ingest' && s.state === 'done', () => { resetDrop(); startCalib(); }, 'Preparing video', true);
   };
-  const fail = msg => { uploading = false; resetDrop(); toast('Upload failed: ' + msg, true); };
+  const fail = msg => { const marking = calJob === job && $('calib').classList.contains('on'); drop_(); if (marking) goHome(); toast('Upload failed: ' + msg, true); };
   if (DEMO) { demoUpload(f, done); return; }
-  resumableUpload(f, matchType, done, fail, {onCancel: () => { uploading = false; resetDrop(); }});
+  resumableUpload(f, matchType, done, fail, { onCancel: () => { const marking = calJob === job && $('calib').classList.contains('on'); drop_(); if (marking) goHome(); },
+    onProgress: (frac, loaded, total) => { job.pct = Math.round(100 * frac); setUpProgress(frac, loaded, total); upStrip(); } });
+  if (local) startCalib(matchType, { job });
+  upStrip();
+}
+
+/* The upload carries on whatever screen is open, so its progress does too. */
+let upJob = null;
+function upStrip() {
+  const el = $('upStrip'), j = upJob;
+  el.hidden = !j;
+  if (!j) return;
+  const marking = calJob === j && $('calib').classList.contains('on');
+  $('upStripText').textContent = j.sid ? (j.body ? 'Uploaded. Starting the analysis…' : 'Uploaded. Finish marking the court to start.')
+    : 'Uploading ' + j.pct + '%' + (j.body ? ' · court saved, keep DinkIQ open' : ' · mark the court meanwhile');
+  $('upStripBar').style.width = (j.sid ? 100 : j.pct) + '%';
+  $('upStripMark').hidden = !j.local || !!j.body || marking;
+  $('upStripStop').hidden = !!j.sid;
+}
+function markCourt() { if (upJob) startCalib(upJob.mt, { job: upJob }); upStrip(); }
+// The video is on the server and the taps are done. The server keeps taps that arrive while it is still
+// preparing the video, so after this the phone can be closed.
+async function sendTaps(job) {
+  upStrip();
+  for (let attempt = 0; ; attempt++) {
+    try { await postTaps(job.sid, job.body); break; }
+    catch (e) {
+      if (attempt >= 4) { job.body = null; upStrip(); toast('Could not start the analysis: ' + e + '. Tap Analyze again.', true); return; }
+      await sleep(1500 * (attempt + 1));
+    }
+  }
+  if (job.local) job.local.close();
+  if (upJob === job) upJob = null;
+  if (calJob === job) calJob = null;
+  upStrip();
+  toast('Uploaded. The analysis is running; you can close DinkIQ now.');
+  if ($('home').classList.contains('on') || $('calib').classList.contains('on')) nav('#/s/' + job.sid);
 }
 
 // Chunked + resumable. A single POST of a multi-GB clip over cellular loses the whole transfer on

@@ -29,7 +29,8 @@ local request (loopback peer, loopback Host, no `X-Forwarded-*`/`Forwarded`; **n
 out), or the password as Basic credentials (curl). Ten wrong passwords in 5 minutes shut off new logins until they age out.
 Logged out, a page load gets `static/login.html` with a 401 (the watchdog expects that 401) and everything else a JSON 401.
 Never send `WWW-Authenticate`: iOS answers it with a popup over a black screen on every launch. Public without login: only
-`POST /login`, the manifest, and PNGs in `static/icons/` and `static/splash/` (iOS fetches those with no credentials).
+`POST /login`, the manifest, PNGs in `static/icons/` and `static/splash/`, and the empty Share-menu shortcut (iOS fetches those with no credentials).
+`GET /api/upload-token` gives a key that can only `POST /api/upload/quick`.
 `http://<lan-ip>:8100` does not work; use the funnel URL, or localhost.
 
 The funnel is dedicated to this project: `projects.json` sets
@@ -92,7 +93,8 @@ it to a temp dir), `DINKIQ_HOST` (bind address, default `127.0.0.1`), `DINKIQ_LO
 - `src/analytics.py` (stats and clip windows computed from stored artifacts on request) ·
   `src/practice.py` (changes since last session, goals, plan; store `data/goals.json`) ·
   `src/corrections.py` (manual point fixes, `corrections.json`, re-applied by the points stage) · `src/reel.py`
-  (background highlight job)
+  (background clip of the ONE best rally) · `src/calibration.py` (court taps, including ones made while the video is still
+  uploading: `pending_calibration.json`, applied by `media.finish_ingest`) · `src/gist.py` (the short results: takeaway, ≤3 clips, a drill)
 - CV/analysis: `tracking`, `ball`, `events`, `shots`, `points`, `court`, `metrics`, `dupr`, `feedback`
 - `src/jsonio.py` — **all** JSON persistence goes through this (atomic writes, tolerant reads, NaN→null)
 - `static/dashboard.html` (markup only) + `static/css/app.css` + `static/js/*.js` — **no build step**. The scripts are
@@ -106,7 +108,9 @@ it to a temp dir), `DINKIQ_HOST` (bind address, default `127.0.0.1`), `DINKIQ_LO
   after changing the splash.
 - Choosing a video goes through `picker.js` `pickVideo()`. From Photos (the way it is mainly used), iOS converts the whole clip with the sheet
   open and no progress before the page gets a `change` event; the page can only warn (`#iosNote`) and keep the screen on.
-- Routes live in the URL hash (`#/`, `#/s/<id>`, `#/sessions`, `#/trends`, `#/practice`, `#/compare?ids=`); `routeSession()` picks the screen a
+- Frontend flow: `localvideo.js` reads frames from the file on the phone so the court is marked while it uploads (`upJob`/`#upStrip` in
+  `upload.js`); `review.js` is the who-won-it screen; results open on `#gistCard` with everything else in `#allStats`.
+- Routes live in the URL hash (`#/`, `#/s/<id>`, `#/s/<id>/review`, `#/sessions`, `#/trends`, `#/practice`, `#/compare?ids=`); `routeSession()` picks the screen a
   session's state calls for. Sample data exists only behind `?demo=1` (banner); a failed fetch shows the offline banner, never fake data.
 - `src/webutil.py` — versioned static serving + gzip that skips media (gzip breaks Range seeking on clips)
 - `src/calibrate_rubric.py` — fit rubric vs known-DUPR sessions
@@ -134,6 +138,9 @@ The live service does not hot-reload Python: after changing `src/`, `launchctl k
 - **Honest degradation**: gate shots on ball coverage; apply confidence penalties (short sample, geometry, camera cuts)
 - **User input is never written only into derived files**: `clear_derived` deletes them on reprocess. Point fixes
   live in `corrections.json`; goals/practice in `data/goals.json`
+- **Singles identity is by shirt colour** (`tracking.singles_chains`): players leave the picture between points and return under a new id,
+  so position stitching alone lost the user after 1 min of 6. Colours (`sl,sa,sb`) are sampled in the one decode. Falls back to stitching
+  when shirts are too alike. Doubles still uses stitching.
 - **Single analysis worker** (`pipeline.enqueue_analyze`) — no parallel analyze threads (MPS contention)
 
 ## Gotchas
@@ -153,7 +160,7 @@ The live service does not hot-reload Python: after changing `src/`, `launchctl k
 - UI copy: DUPR estimates are "resembles ~X.X", never certified ratings — always with the range and confidence level
 - **Tunable constants, each from ONE clip's evidence (the sample); re-check them against your own footage**:
   `events.SWING_MIN_BODY_HEIGHTS_S` (2.0), `events.Z_MIN` (10), `metrics.MIN_LIVE_SAMPLES` (~30 s),
-  `shots.HIT_LIFT_MIN`/`HIT_RATE_MIN` (ball must follow hits 1.5x more than chance), `ball.MAX_SEGMENT_FRAMES`/
+  `tracking.SHIRT_*` and `calgeom.DETAIL_*` (from two recordings), `shots.HIT_LIFT_MIN`/`HIT_RATE_MIN` (ball must follow hits 1.5x more than chance), `ball.MAX_SEGMENT_FRAMES`/
   `MIN_SEGMENT_*`. There is no labelled footage to validate any of them: the rating is an uncalibrated heuristic
   until `calibrate_rubric.py` has >= 4 known-rating sessions per match type.
 - Pose runs on the GPU at imgsz 960 (`DINKIQ_DEVICE`, `DINKIQ_POSE_IMGSZ`); `tracks.meta.json` records what made the

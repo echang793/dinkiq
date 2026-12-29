@@ -112,4 +112,4 @@ def test_the_screen_stays_on_while_ios_converts_and_lets_go_when_cancelled():
 
 def test_the_page_says_something_the_moment_a_file_arrives():
     body = UPLOAD[UPLOAD.index("async function doUpload"):]
-    assert body.index("Checking your video") < body.index("await probeDuration")
+    assert body.index("Checking your video") < body.index("await openLocalVideo")

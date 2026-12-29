@@ -64,7 +64,8 @@ DERIVED = ["positions.parquet", "metrics.json", "events.json", "hits.json", "sho
 def clear_derived(sdir: Path) -> None:
     for name in DERIVED:
         (sdir / name).unlink(missing_ok=True)
-    (sdir / "highlights.mp4").unlink(missing_ok=True)  # stale once rally clips regenerate
+    for name in ("top_rally.mp4", "highlights.mp4"):   # the shareable clip, and its old five-rally version
+        (sdir / name).unlink(missing_ok=True)
     clips = sdir / "clips"
     if clips.exists():
         for f in clips.iterdir():

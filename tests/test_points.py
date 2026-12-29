@@ -98,7 +98,7 @@ def test_point_summary_doubles_hits_by_player():
 
 
 def test_point_summary_no_ball_adds_caveat():
-    outcomes = [{"server": "subject", "winner": "subject", "unforced_error": False}]
+    outcomes = [{"server": "subject", "winner": "unknown", "unforced_error": None}]
     s = point_summary(outcomes, ball_available=False)
     assert "caveat" in s
 

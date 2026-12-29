@@ -111,7 +111,7 @@ async function saveClipNote(i) {
 }
 // "Fix…" menu choice -> [winner, was it an unforced error]. An explicit false clears a stale UE flag.
 const FIXES = { won: ['my_team', false], won_ue: ['my_team', true], lost: ['opp_team', false],
-                lost_ue: ['opp_team', true], unclear: ['unknown', false] };
+                lost_ue: ['opp_team', true], unclear: ['unknown', false], not_point: ['not_point', false] };
 async function fixPoint(idx, el) {
   const choice = el.value; el.value = '';
   if (!choice) return;

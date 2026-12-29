@@ -46,7 +46,7 @@ def export_sessions_csv():
 
 @router.post("/api/session/{sid}/highlights")
 def start_highlights(sid: str, response: Response):
-    """Build the reel in the background. `202` while it builds, `200` once it exists; poll
+    """Make the best-rally clip in the background. `202` while it builds, `200` once it exists; poll
     `/highlights/status` and then fetch `/highlights.mp4`."""
     sdir = get_session_dir(sid)
     if get_status(sdir).get("stage") != "done":
@@ -65,17 +65,16 @@ def highlights_status(sid: str):
 
 @router.get("/api/session/{sid}/highlights.mp4")
 def highlights(sid: str):
-    """Auto-generated reel of the top rally clips (longest rallies first),
-    built on first request and cached until the session is recalibrated."""
+    """The best rally as one clip with sound; built on first request, cached until recalibration."""
     sdir = get_session_dir(sid)
     if get_status(sdir).get("stage") != "done":
         raise HTTPException(409, "session not ready for a highlight reel")
-    out = sdir / "highlights.mp4"
+    out = sdir / media.TOP_RALLY
     if not out.exists():
-        if media.build_highlights(sdir) is None:
-            raise HTTPException(404, "no rally clips available for a highlight reel")
+        if media.build_top_rally(sdir) is None:
+            raise HTTPException(404, "no rally to make a clip from")
     return FileResponse(out, media_type="video/mp4",
-                        filename=f"dinkiq_highlights_{sid}.mp4")
+                        filename=f"dinkiq_top_rally_{sid}.mp4")
 
 
 @router.get("/api/session/{sid}/report.pdf")

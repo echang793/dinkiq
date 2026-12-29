@@ -6,6 +6,7 @@ from fastapi.responses import FileResponse
 
 import analytics
 from api.common import get_session_dir, read_artifact
+from gist import gist
 from jsonio import load_json
 from session_status import get_status
 
@@ -34,6 +35,14 @@ def session_analytics(sid: str):
     return analytics.extras(read_artifact(sdir, "events.json"), hits if isinstance(hits, list) else [],
                             read_artifact(sdir, "points.json"), read_artifact(sdir, "shots.json"),
                             positions)
+
+
+@router.get("/api/session/{sid}/gist")
+def session_gist(sid: str):
+    """The short version: one takeaway, up to three clips with why each is worth watching, one drill,
+    and how many rallies still need the user's call."""
+    sdir = _done_dir(sid)
+    return gist(*(read_artifact(sdir, f) for f in ("metrics.json", "events.json", "points.json", "dupr.json")))
 
 
 @router.get("/api/session/{sid}/moments")

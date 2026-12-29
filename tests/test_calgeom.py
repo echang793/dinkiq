@@ -69,3 +69,45 @@ def test_collinear_taps_do_not_produce_a_fit():
       return g.fitHomography(pairs, 1000);
     """)
     assert out is None
+
+
+# ── is this a good place for the camera? ────────────────────────────────
+
+# the taps from the first real recording: a phone low on the sideline, on its widest lens
+SIDELINE = [[911, 454], [1194, 490], [-55, 492], [283, 455], [701, 460], [817, 514], [388, 517], [500, 461]]
+# a raised camera behind the baseline with everything in view
+RAISED = [[430, 200], [850, 200], [1010, 560], [270, 560], [402, 292], [878, 292], [924, 398], [356, 398]]
+
+
+def _check(taps, w=1280, h=720, scale=1):
+    return run(f"""
+      const taps = {json.dumps(taps)}.map(p => p.map(v => v * {scale}));
+      const tg = g.CAL_CORNER_TARGETS.concat(g.CAL_KITCHEN_TARGETS);
+      return g.courtCheck(g.fitHomography(taps.map((p, i) => [tg[i], p]), {w * scale}), {w * scale}, {h * scale});""")
+
+
+def test_a_low_phone_on_the_sideline_is_called_out_with_what_to_do():
+    r = _check(SIDELINE)
+    text = " ".join(i["text"] for i in r["items"])
+    assert r["verdict"] == "poor" and "Raise it" in text and "from the side" in text
+
+
+def test_a_raised_camera_behind_the_baseline_passes():
+    r = _check(RAISED)
+    assert r["verdict"] == "good" and all(i["level"] == "good" for i in r["items"]), r
+
+
+def test_the_verdict_does_not_depend_on_the_videos_resolution():
+    a, b = _check(SIDELINE), _check(SIDELINE, scale=3)
+    assert a["verdict"] == b["verdict"] and a["detail"] == pytest.approx(b["detail"], rel=0.01)
+
+
+def test_upright_video_and_cut_off_corners_are_poor():
+    assert _check(RAISED, w=700, h=1280)["verdict"] == "poor"
+    assert any("cut off" in i["text"] for i in _check([[x - 500, y] for x, y in RAISED])["items"])
+
+
+def test_taps_move_between_sizes_of_the_same_shape_only():
+    assert run("return g.rescaleTaps([[1920, 1080]], [3840, 2160], [1280, 720]);") == [[640, 360]]
+    assert run("return g.rescaleTaps([[1, 1]], [4032, 3024], [1280, 720]);") is None
+    assert run("return g.rescaleTaps([[1, 1]], null, [1280, 720]);") is None

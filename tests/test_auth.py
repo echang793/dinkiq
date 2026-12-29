@@ -254,6 +254,19 @@ def test_the_public_paths_cannot_be_used_to_reach_anything_else(path):
     assert _client().get(path).status_code in (401, 404)
 
 
+def test_the_public_shortcut_holds_no_address_or_key():
+    """It is signed by Apple and served to anyone, so it must ask for both when it is added."""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("make_shortcut", server.ROOT / "scripts" / "make_shortcut.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    SHORTCUT = mod.SHORTCUT
+    assert _client().get("/static/shortcut/send-to-dinkiq.shortcut").status_code == 200
+    assert len(SHORTCUT["WFWorkflowImportQuestions"]) == 2
+    text = repr(SHORTCUT)
+    assert "Bearer" not in text and "http" not in text.replace("WFHTTP", "").replace("downloadurl", "").lower().replace("wfhttp", "")
+
+
 def test_only_reads_are_public():
     assert _client().post("/static/icons/icon-192.png").status_code == 401
 

@@ -1,4 +1,23 @@
 'use strict';
+/* ---------------- what needs you ----------------
+   Home leads with the one thing each recent session is waiting for, as a single button. */
+function seenResults() { try { return JSON.parse(localStorage.getItem('pc_seen')) || []; } catch (e) { return []; } }
+function markSeen(id) { try { const s = seenResults(); if (!s.includes(id)) localStorage.setItem('pc_seen', JSON.stringify([...s, id].slice(-200))); } catch (e) {} }
+function renderNeeds(list) {
+  const seen = seenResults(), fresh = Date.now() / 1000 - 7 * 86400;
+  const items = [];
+  for (const s of list || []) {
+    const name = esc(s.label || 'Your video from ' + (s.played_at || fmtDate(s.uploaded_at))), href = "nav('#/s/" + s.session_id;
+    if (upJob && upJob.sid === s.session_id) continue;
+    if (s.needs === 'calibrate') items.push(['Mark the court', name + ' is ready for the court taps.', href + "')"]);
+    else if (s.state === 'error') items.push(['Fix it', name + ' hit a problem.', href + "')"]);
+    else if (s.stage === 'done' && s.uploaded_at > fresh && !seen.includes(s.session_id)) items.push(['See results', name + ' is analyzed.', href + "')"]);
+    else if (s.needs === 'review' && s.uploaded_at > fresh) items.push(['Review ' + s.unreviewed + (s.unreviewed === 1 ? ' rally' : ' rallies'), name + ': tap who won each to get your win rate and errors.', href + "/review')"]);
+    if (items.length === 2) break;
+  }
+  $('needCard').hidden = !items.length;
+  $('needList').innerHTML = items.map(([btn, text, go]) => '<div class="needrow"><span>' + text + '</span><button onclick="' + go + '">' + esc(btn) + '</button></div>').join('');
+}
 /* ---------------- sessions list ---------------- */
 async function loadSessions(list) {
   if (!list) { try { list = await api('/sessions'); } catch (e) { return; } }
@@ -169,7 +188,7 @@ function openSession(id) {
   } catch(e) { portalFrom = null; }
   nav('#/s/' + encodeURIComponent(id));
 }
-async function viewSession(id) {
+async function viewSession(id, review) {
   sid = id;
   stopPoll();
   const gen = ++openGen;
@@ -183,6 +202,7 @@ async function viewSession(id) {
   }
   if (gen !== openGen) return;   // a later tap won; don't let this slower reply paint over it
   routeSession(s);
+  if (review) { if (s.stage === 'done' && s.metrics) openReview(); else history.replaceState(null, '', '#/s/' + encodeURIComponent(id)); }
 }
 let openGen = 0;
 

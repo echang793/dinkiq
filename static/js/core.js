@@ -195,6 +195,7 @@ function show(id, instant) {
     const nav = { home:'navFilm', sessions:'navSessions', trends:'navTrends', practice:'navPractice' };
     ['navFilm','navSessions','navTrends','navPractice'].forEach(n => { const e = $(n); if (e) e.classList.toggle('here', nav[id] === n); });
     window.scrollTo({ top: 0 });
+    if (typeof upStrip === 'function' && booted) upStrip();
   };
   const reduce = noMotion();
   if (instant || !booted || !document.startViewTransition || reduce || document.hidden) { doSwap(); return; }
@@ -208,7 +209,7 @@ function show(id, instant) {
   });
 }
 /* ---------------- routes ----------------
-   #/ home · #/s/<id> a session (whatever screen its state calls for) · #/sessions · #/trends ·
+   #/ home · #/s/<id> a session (whatever screen its state calls for), /review to score its rallies · #/sessions · #/trends ·
    #/practice · #/compare?ids=a,b,c. The hash is the source of truth: back/forward, reload and shared links all
    land where they should; the go*() helpers just change the hash. */
 let booted = false;
@@ -223,7 +224,7 @@ async function loadHome() {
   try { h = await api('/home' + playerQS()); }
   catch (e) { return; }
   window._pcProg = h.progress;
-  loadSessions(h.sessions); loadTrend(h.progress); loadFocusReminder(h.progress);
+  renderNeeds(h.sessions); loadSessions(h.sessions); loadTrend(h.progress); loadFocusReminder(h.progress);
   if (matchMedia('(min-width:701px)').matches) buildRibbon(h.sessions, h.progress);   // the ticker is hidden on phones
 }
 // each view returns its loader's promise, so the launch splash knows when the first screen is filled
@@ -234,9 +235,10 @@ function goPractice() { nav('#/practice'); }
 function viewPractice() { stopPoll(); show('practice'); return loadPractice(); }
 function route() {
   if (typeof setCalFull === 'function') setCalFull(false);
+  if (typeof rv !== 'undefined' && rv && !location.hash.endsWith('/review')) closeReview(true);   // Back leaves the review, keeping what was called
   const [path, qs] = (location.hash || '#/').slice(1).split('?');
   const parts = path.split('/').filter(Boolean), q = new URLSearchParams(qs || '');
-  if (parts[0] === 's' && parts[1]) return viewSession(decodeURIComponent(parts[1]));
+  if (parts[0] === 's' && parts[1]) return viewSession(decodeURIComponent(parts[1]), parts[2] === 'review');
   if (parts[0] === 'sessions') return viewSessions();
   if (parts[0] === 'trends') return viewTrends();
   if (parts[0] === 'practice') return viewPractice();
@@ -246,3 +248,22 @@ function route() {
 addEventListener('hashchange', route);
 function toggleNavMore(e) { e.stopPropagation(); $('navMorePanel').classList.toggle('open'); }
 document.addEventListener('click', () => { const p = $('navMorePanel'); if (p) p.classList.remove('open'); });
+
+/* ---------------- Share-menu shortcut setup (Settings) ---------------- */
+async function loadShareSetup() {
+  const box = $('shareSetup');
+  if (DEMO) { box.textContent = 'This needs the live backend.'; return; }
+  let t;
+  try { t = (await api('/upload-token')).token; } catch (e) { box.textContent = 'Could not load it: ' + e; return; }
+  const url = location.origin + BASE + '/api/upload/quick?filename=shared.mov';
+  const copy = (text, what) => '<code>' + esc(text) + '</code> <button type="button" class="ghost sm" onclick="copyText(this.previousElementSibling.textContent, \'' + what + '\')">Copy</button>';
+  box.innerHTML = '<p>Adds <b>Send to DinkIQ</b> to the Share menu in Photos. Set it up once:</p><ol>' +
+    '<li><a href="static/shortcut/send-to-dinkiq.shortcut" target="_blank" rel="noopener">Get the shortcut</a> and open it in Shortcuts.</li>' +
+    '<li>When it asks for the <b>key</b>, paste: ' + copy('Bearer ' + t, 'Key') + '</li>' +
+    '<li>When it asks for the <b>address</b>, paste: ' + copy(url, 'Address') + '</li>' +
+    '<li>In Photos, open a video, tap Share, then Send to DinkIQ. Leave it running until it says Sent.</li></ol>' +
+    '<p class="mut">The key can only add videos. Changing your password replaces it.</p>';
+}
+async function copyText(text, what) {
+  try { await navigator.clipboard.writeText(text); toast(what + ' copied'); } catch (e) { toast('Press and hold the text to copy it', true); }
+}

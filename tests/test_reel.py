@@ -60,10 +60,10 @@ def test_post_builds_in_the_background_and_the_reel_can_then_be_fetched(monkeypa
 
     def slow_build(sdir):
         gate.wait(2)
-        (sdir / "highlights.mp4").write_bytes(b"reel")
-        return sdir / "highlights.mp4"
+        (sdir / media.TOP_RALLY).write_bytes(b"reel")
+        return sdir / media.TOP_RALLY
 
-    monkeypatch.setattr(media, "build_highlights", slow_build)
+    monkeypatch.setattr(media, "build_top_rally", slow_build)
     r = client.post(f"/api/session/{d.name}/highlights")
     assert r.status_code == 202 and r.json()["state"] == "building"
     assert client.get(f"/api/session/{d.name}/highlights/status").json()["state"] == "building"
@@ -79,10 +79,10 @@ def test_asking_again_while_building_does_not_start_a_second_build(monkeypatch):
     def build(sdir):
         calls.append(1)
         gate.wait(2)
-        (sdir / "highlights.mp4").write_bytes(b"x")
-        return sdir / "highlights.mp4"
+        (sdir / media.TOP_RALLY).write_bytes(b"x")
+        return sdir / media.TOP_RALLY
 
-    monkeypatch.setattr(media, "build_highlights", build)
+    monkeypatch.setattr(media, "build_top_rally", build)
     client.post(f"/api/session/{d.name}/highlights")
     client.post(f"/api/session/{d.name}/highlights")
     gate.set()
@@ -92,24 +92,24 @@ def test_asking_again_while_building_does_not_start_a_second_build(monkeypatch):
 
 def test_an_already_built_reel_is_ready_immediately(monkeypatch):
     d = _session()
-    (d / "highlights.mp4").write_bytes(b"old")
-    monkeypatch.setattr(media, "build_highlights", lambda s: pytest.fail("rebuilt a cached reel"))
+    (d / media.TOP_RALLY).write_bytes(b"old")
+    monkeypatch.setattr(media, "build_top_rally", lambda s: pytest.fail("rebuilt a cached reel"))
     r = client.post(f"/api/session/{d.name}/highlights")
     assert r.status_code == 200 and r.json()["state"] == "ready"
 
 
 def test_no_rally_clips_is_reported_as_an_error_and_can_be_retried(monkeypatch):
     d = _session()
-    monkeypatch.setattr(media, "build_highlights", lambda s: None)
+    monkeypatch.setattr(media, "build_top_rally", lambda s: None)
     client.post(f"/api/session/{d.name}/highlights")
     body = _wait(d.name, "error")
     assert "clip" in body["error"]
 
     def ok(sdir):
-        (sdir / "highlights.mp4").write_bytes(b"x")
-        return sdir / "highlights.mp4"
+        (sdir / media.TOP_RALLY).write_bytes(b"x")
+        return sdir / media.TOP_RALLY
 
-    monkeypatch.setattr(media, "build_highlights", ok)
+    monkeypatch.setattr(media, "build_top_rally", ok)
     client.post(f"/api/session/{d.name}/highlights")
     _wait(d.name, "ready")
 
@@ -120,7 +120,7 @@ def test_a_crashing_build_becomes_an_error_state_not_a_dead_thread(monkeypatch):
     def boom(sdir):
         raise RuntimeError("ffmpeg exploded")
 
-    monkeypatch.setattr(media, "build_highlights", boom)
+    monkeypatch.setattr(media, "build_top_rally", boom)
     client.post(f"/api/session/{d.name}/highlights")
     assert "ffmpeg" in _wait(d.name, "error")["error"]
 
@@ -132,7 +132,7 @@ def test_a_session_that_is_not_done_cannot_build_a_reel():
 
 def test_recalibrating_discards_the_reel_and_the_status_follows():
     d = _session()
-    (d / "highlights.mp4").write_bytes(b"old")
+    (d / media.TOP_RALLY).write_bytes(b"old")
     assert client.get(f"/api/session/{d.name}/highlights/status").json()["state"] == "ready"
-    (d / "highlights.mp4").unlink()                     # what clear_derived does
+    (d / media.TOP_RALLY).unlink()                     # what clear_derived does
     assert client.get(f"/api/session/{d.name}/highlights/status").json()["state"] == "none"

@@ -146,11 +146,15 @@ def point_summary(outcomes: list[dict], ball_available: bool,
         "return_win_pct": pct(sum(1 for o in returned if team(o["winner"]) == "my_team"), len(returned)),
         "unforced_errors": sum(1 for o in outcomes if o["unforced_error"]),
         "hits_by_player": hits_by_player,
+        "ball_available": ball_available,
     }
-    if not ball_available:
+    to_call = sum(1 for o in outcomes if o["winner"] == "unknown" and not o.get("corrected"))
+    if not ball_available and not known:
         summary["caveat"] = ("Ball tracking unavailable — who won each point can't be determined "
                              "(the last hitter usually lost it), so points, win rate and unforced "
-                             "errors aren't scored.")
+                             "errors aren't scored. Review the rallies to score them yourself.")
+    elif not ball_available and to_call:
+        summary["caveat"] = f"{to_call} of {len(outcomes)} rallies still have no result, so they aren't in these numbers."
     return summary
 
 

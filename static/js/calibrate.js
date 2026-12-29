@@ -15,13 +15,16 @@ const CAL_STEPS_BASE = [
   { chip:'K2', cls:'k', title:'Far-right kitchen corner', sub:'Far kitchen line, right sideline.' },
   { chip:'K3', cls:'k', title:'Near-right kitchen corner', sub:'Near kitchen line, right sideline.' },
   { chip:'K4', cls:'k', title:'Near-left kitchen corner', sub:'Near kitchen line, left sideline.' },
-  { chip:'YOU', cls:'me', title:'Tap yourself', sub:'Tap the middle of your body, so we follow the right player.' },
+  { chip:'YOU', cls:'me', title:'Tap yourself', sub:'Not in the picture yet? Slide to a moment when you are clearly visible, then tap the middle of your body.' },
 ];
-const CAL_STEP_PARTNER = { chip:'P', cls:'partner', title:'Tap your partner', sub:'Tap the middle of your partner\'s body.' };
-function calSteps() { return matchType === 'doubles' ? [...CAL_STEPS_BASE, CAL_STEP_PARTNER] : CAL_STEPS_BASE; }
+const CAL_STEP_PARTNER = { chip:'P', cls:'partner', title:'Tap your partner', sub:'Slide to a moment when they are clearly visible, then tap the middle of their body.' };
+function calSteps() { if (calCheck) return CAL_STEPS_BASE.slice(0, 8); return matchType === 'doubles' ? [...CAL_STEPS_BASE, CAL_STEP_PARTNER] : CAL_STEPS_BASE; }
 const CAL_COLORS = i => i < 4 ? '#5b82e8' : i < 8 ? '#f0a63d' : i === 8 ? '#ff5c5c' : '#8b6bf0';
 
 let calClicks = [], calImg = null, lastCalibration = null;
+// Where the frames come from: the server's copy of `sid`, or (job/check) a video still on this device.
+let calJob = null, calCheck = false, calLocal = null;
+let calT = 0, calTimes = [], calFrameGen = 0, calSeekTimer = null;   // the moment shown, and the moment each tap was made
 const calView = { s: 1, tx: 0, ty: 0 };
 let calW = 0, calH = 0, calDpr = 1, calFull = false, calPanMode = false;
 let calG = null, calPinch = null, calFitH = null, calFitErrs = null;
@@ -29,25 +32,59 @@ const calPtrs = new Map();
 const CAL_LIFT = 46;          // px the target floats above a finger
 const CAL_OUTSIDE = 0.25;     // corners may be tapped this far (fraction of the frame) outside the picture
 
-function startCalib(mt) {
+function startCalib(mt, opts = {}) {
   // matchType is a page-global set by the upload form's Singles/Doubles toggle: right after an
   // upload it is correct, otherwise (opening a pending session, Recalibrate) pass the session's own
   // meta.match_type so the right steps (partner tap for doubles) render.
   if (mt) setMatchType(mt);
   stopPoll();
   setCalFull(false);
+  calJob = opts.job || null; calCheck = !!opts.check; calLocal = opts.local || (calJob && calJob.local) || null;
+  calT = 0; calTimes = [];
+  $('calTitle').textContent = calCheck ? 'Check your camera spot' : 'Mark the court';
+  $('calGo').textContent = calCheck ? 'Check this spot →' : 'Analyze session →';
+  $('calVerdict').hidden = true; $('calTime').hidden = true;
   show('calib'); calClicks = []; calG = null; calPinch = null; calPtrs.clear();
   $('calHelp').textContent = matchMedia('(pointer:coarse)').matches
     ? 'Touch and hold: a magnifier appears above your finger. Slide to the exact spot, then lift. Drag a placed point to fix it. Pinch to zoom; two fingers to pan.'
     : 'Click to place a point. Scroll to zoom; hold Shift and drag (or press Pan) to move around. Drag any placed point to adjust it.';
-  calImg = new Image();
-  calImg.onload = () => {
+  calImg = null;
+  loadCalFrame(0).then(ok => {
+    if (!ok) return;
     sizeCal(); calFit(); recomputeFit(); updateCalUI();
     checkLastCalibration();
     if (matchMedia('(pointer:coarse)').matches && innerWidth < 800) setCalFull(true);
-  };
-  calImg.src = frameURL();
+  });
+  setupCalTime();
   updateCalUI();
+}
+// Show the frame at `t`. A later request wins; the picture only changes once the new one is ready.
+async function loadCalFrame(t) {
+  const gen = ++calFrameGen;
+  let img;
+  if (calLocal) img = await localFrame(calLocal, t);
+  else img = await new Promise(resolve => {
+    const i = new Image();
+    i.onload = () => resolve(i); i.onerror = () => resolve(null);
+    i.src = t > 0 && !DEMO ? BASE + '/api/session/' + sid + '/frame?t=' + t.toFixed(1) : frameURL();
+  });
+  if (gen !== calFrameGen || !img) return false;
+  calImg = img; calT = t; drawCal();
+  return true;
+}
+async function setupCalTime() {
+  let dur = calLocal && calLocal.duration;
+  if (!calLocal && !DEMO) { const mine = sid; try { dur = (await api('/session/' + mine)).video_duration; } catch (e) {} if (sid !== mine) return; }
+  if (!dur || dur < 1) return;
+  const r = $('calT');
+  r.max = Math.floor(dur * 2) / 2; r.value = 0; $('calTText').textContent = '0:00';
+  $('calTime').hidden = false;
+}
+function calSeek(v) {
+  const t = +v;
+  $('calTText').textContent = fmtClock(t);
+  clearTimeout(calSeekTimer);
+  calSeekTimer = setTimeout(() => loadCalFrame(t), calLocal ? 40 : 140);   // while dragging, only where it settles
 }
 
 /* ---------- view ---------- */
@@ -187,10 +224,12 @@ function drawCal() {
     const [x, y] = toScreen(pt);
     const dragging = calG && calG.type === 'move' && calG.i === i;
     const off = calFitErrs && calFitErrs[i] > limit;
+    ctx.globalAlpha = i < 8 && calClicks.length >= 8 && calClicks.length < steps.length ? 0.3 : 1;   // out of the way while tapping a person
     ctx.beginPath(); ctx.arc(x, y, (dragging ? 15 : 12) + 2, 0, 7); ctx.fillStyle = off ? '#f0a63d' : 'rgba(0,0,0,.55)'; ctx.fill();
     ctx.beginPath(); ctx.arc(x, y, dragging ? 15 : 12, 0, 7); ctx.fillStyle = CAL_COLORS(i); ctx.fill();
     ctx.fillStyle = '#fff'; ctx.font = '800 10px Archivo, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
     ctx.fillText(steps[i].chip, x, y + 0.5);
+    ctx.globalAlpha = 1;
   });
   if (calG && calG.target) {            // the reticle
     const [x, y] = calG.target;
@@ -231,8 +270,11 @@ const hideLoupe = () => { $('loupe').style.display = 'none'; };
 const calCanvas = $('calCanvas');
 const cpos = e => { const r = calCanvas.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
 function hitPoint(x, y, radius) {
+  // tapping a person: they stand ON the court, so its markers must not catch the tap (they can be
+  // dragged again once everything is placed)
+  const n = calClicks.length, people = n >= 8 && n < calSteps().length;
   let best = -1, bd = radius;
-  calClicks.forEach((p, i) => { const s = toScreen(p), d = Math.hypot(s[0] - x, s[1] - y); if (d <= bd) { bd = d; best = i; } });
+  calClicks.forEach((p, i) => { if (people && i < 8) return; const s = toScreen(p), d = Math.hypot(s[0] - x, s[1] - y); if (d <= bd) { bd = d; best = i; } });
   return best;
 }
 function allowedAt(i, ip) {
@@ -267,7 +309,7 @@ calCanvas.addEventListener('pointerdown', e => {
   const hit = hitPoint(x, y, touch ? 30 : 16);
   if (hit >= 0) {
     const sp = toScreen(calClicks[hit]);
-    calG = { type: 'move', i: hit, dx: sp[0] - x, dy: sp[1] - y, orig: calClicks[hit].slice(), x, y, t0: performance.now() };
+    calG = { type: 'move', i: hit, dx: sp[0] - x, dy: sp[1] - y, orig: calClicks[hit].slice(), x, y, t0: performance.now(), far: Math.hypot(sp[0] - x, sp[1] - y) > 14 };
     setTarget(x, y); return;
   }
   if (calClicks.length >= total) { calG = { type: 'pan', x, y, tx: calView.tx, ty: calView.ty }; return; }
@@ -313,11 +355,17 @@ function endPointer(e, cancelled) {
       toast(calClicks.length < 4 ? 'That is too far outside the picture' : 'This point has to be inside the picture', true);
       drawCal(); return;
     }
-    calClicks.push(ip);
+    calTimes[calClicks.length] = calT; calClicks.push(ip);
+  } else if (g.type === 'move' && g.far && performance.now() - g.t0 < 220 && (g.moved || 0) < 8 && calClicks.length < calSteps().length) {
+    // a plain tap beside an existing point means "the next one goes here", not "nudge that one"
+    calClicks[g.i] = g.orig; calG = null; hideLoupe();
+    const ip = toImg(...cpos(e));
+    if (allowedAt(calClicks.length, ip)) { calTimes[calClicks.length] = calT; calClicks.push(ip); }
   } else if (g.type === 'move') {
     const ip = calClicks[g.i];
     calG = null; hideLoupe();
-    if (!allowedAt(g.i, ip)) { calClicks[g.i] = g.orig; toast('That point has to stay inside the picture', true); }
+    if (allowedAt(g.i, ip)) calTimes[g.i] = calT;
+    else { calClicks[g.i] = g.orig; toast('That point has to stay inside the picture', true); }
   }
   recomputeFit(); updateCalUI(); drawCal();
   if (calClicks.length === calSteps().length && calFull) setCalFull(false);   // done: back to the page to review and analyze
@@ -341,29 +389,74 @@ async function checkLastCalibration() {
   if (DEMO) return;
   try { lastCalibration = await api('/last-calibration'); }
   catch (e) { return; }
+  if (calCheck) return;
+  const checked = savedCourt();                // a camera check from today beats an older session's court
+  if (checked) lastCalibration = { available: true, ...checked };
+  btn.textContent = checked ? 'Use today\'s camera check' : 'Use last calibration';
   if (lastCalibration && lastCalibration.available) btn.style.display = 'inline-block';
 }
 function reuseLastCalibration() {
   if (!lastCalibration || !lastCalibration.available) return;
-  const fs = lastCalibration.frame_size;
-  if (fs && calImg && (fs[0] !== calImg.width || fs[1] !== calImg.height)) {
-    toast('Heads up: the last calibration was a different frame size. Check the green lines before analyzing.', true);
-  }
-  calClicks = [...lastCalibration.corners_px, ...(lastCalibration.kitchen_px || [])];
+  if (!calImg) return;
+  const taps = [...lastCalibration.corners_px, ...(lastCalibration.kitchen_px || [])];
+  const fitted = rescaleTaps(taps, lastCalibration.frame_size, [calImg.width, calImg.height]);
+  if (!fitted) toast('That court was marked on a differently shaped picture. Check the green lines before analyzing.', true);
+  calClicks = fitted || taps; calTimes = [];
   recomputeFit(); updateCalUI(); drawCal();
 }
 
+function calBody() {
+  const body = { corners_px: calClicks.slice(0, 4), kitchen_px: calClicks.slice(4, 8), self_px: calClicks[8],
+                 self_t: calTimes[8] || 0, frame_size: [calImg.width, calImg.height] };
+  if (matchType === 'doubles') { body.partner_px = calClicks[9]; body.partner_t = calTimes[9] || 0; }
+  return body;
+}
 async function submitCal() {
   setCalFull(false);
-  const body = { corners_px: calClicks.slice(0, 4), kitchen_px: calClicks.slice(4, 8), self_px: calClicks[8] };
-  if (matchType === 'doubles') body.partner_px = calClicks[9];
-  try {
-    await api('/session/' + sid + '/calibrate', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(body),
-    });
-  } catch (e) { toast('Calibration failed: ' + e, true); return; }
+  if (calCheck) return showVerdict();
+  const body = calBody(), job = calJob;
+  if (job) {
+    job.body = body;
+    if (job.sid) return sendTaps(job);
+    upStrip();
+    goHome();
+    toast('Court saved. The analysis starts by itself when the upload finishes.');
+    return;
+  }
+  try { await postTaps(sid, body); }
+  catch (e) { toast('Calibration failed: ' + e, true); return; }
   routeSession({session_id: sid, stage: 'queued', state: 'queued', overall: 0});
+}
+const postTaps = (id, body) => api('/session/' + id + '/calibrate', {
+  method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+
+/* ---------- camera check: is this a good spot, before a match is played ---------- */
+function startCameraCheck() {
+  pickVideo($('fileCheck'), async f => {
+    releaseScreen();
+    toast('Reading your clip…');
+    const local = await openLocalVideo(f);
+    if (!local) { toast('This browser can\'t open that clip. Record a new few seconds and try again.', true); return; }
+    startCalib('singles', { check: true, local });
+  });
+}
+const LEVEL_WORD = { good: ['✓', 'Good'], ok: ['!', 'Could be better'], poor: ['✕', 'Fix this'] };
+function showVerdict() {
+  if (!calFitH) return;
+  const r = courtCheck(calFitH, calImg.width, calImg.height);
+  const head = { good: 'Great spot. Press record.', ok: 'This will work, with a few gaps.', poor: 'Move the camera before you play.' }[r.verdict];
+  $('calVerdict').innerHTML = '<h3>' + head + '</h3><ul class="verdict">' + r.items.map(i =>
+    '<li class="' + i.level + '"><b aria-hidden="true">' + LEVEL_WORD[i.level][0] + '</b><span><span class="sr">' + LEVEL_WORD[i.level][1] + ': </span>' + esc(i.text) + '</span></li>').join('') + '</ul>' +
+    (r.verdict === 'poor' ? '' : '<p class="mut">Leave the camera exactly where it is and you can reuse these taps for today\'s video.</p>') +
+    '<div class="calbtns"><button onclick="startCameraCheck()">Check another clip</button><button class="ghost" onclick="goHome()">Done</button></div>';
+  $('calVerdict').hidden = false;
+  $('calVerdict').scrollIntoView({ block: 'nearest' });
+  if (r.verdict !== 'poor') try {
+    localStorage.setItem('pc_court', JSON.stringify({ corners_px: calClicks.slice(0, 4), kitchen_px: calClicks.slice(4, 8), frame_size: [calImg.width, calImg.height], at: Date.now() }));
+  } catch (e) {}
+}
+function savedCourt() {
+  try { const c = JSON.parse(localStorage.getItem('pc_court')); return c && Date.now() - c.at < 18 * 3600e3 ? c : null; } catch (e) { return null; }
 }
 async function reanalyze() {
   try { await api('/session/' + sid + '/reprocess', { method: 'POST' }); }

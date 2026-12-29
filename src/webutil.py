@@ -13,7 +13,7 @@ from starlette.staticfiles import StaticFiles
 
 # Media must never be gzipped: it wastes CPU on already-compressed bytes and breaks
 # Range requests, so seeking inside a rally clip would stop working.
-_NO_GZIP = re.compile(r"^/api/session/[^/]+/(clip/\d+|frame|highlights\.mp4|report\.pdf|card\.png)$")
+_NO_GZIP = re.compile(r"^/api/session/[^/]+/(clip/\d+|video|frame|highlights\.mp4|report\.pdf|card\.png)$")
 
 
 def should_gzip(path: str) -> bool:

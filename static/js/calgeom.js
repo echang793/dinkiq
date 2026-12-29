@@ -67,4 +67,40 @@ function reprojectionErrors(H, pairs) {
 }
 function worstIndex(errs) { return errs.reduce((bi, e, i) => e > errs[bi] ? i : bi, 0); }
 
-if (typeof module !== 'undefined') module.exports = {CAL_CORNER_TARGETS, CAL_KITCHEN_TARGETS, COURT_LINES, fitHomography, courtToImage, reprojectionErrors, worstIndex};
+// Image pixels per foot of court in the direction it is most squashed, at (x, y): a low camera sees the
+// far side as a sliver, and a step there moves a player by less than a pixel.
+function pxPerFoot(H, x, y) {
+  const e = 0.5, a = courtToImage(H, x - e, y), b = courtToImage(H, x + e, y), c = courtToImage(H, x, y - e), d = courtToImage(H, x, y + e);
+  const p = (b[0] - a[0]) ** 2 + (b[1] - a[1]) ** 2, q = (d[0] - c[0]) ** 2 + (d[1] - c[1]) ** 2;
+  const r = (b[0] - a[0]) * (d[0] - c[0]) + (b[1] - a[1]) * (d[1] - c[1]);
+  return Math.sqrt(Math.max(0, (p + q) / 2 - Math.sqrt(((p - q) / 2) ** 2 + r * r)));
+}
+const inFrame = (p, w, h) => p.every(isFinite) && p[0] >= 0 && p[0] <= w && p[1] >= 0 && p[1] <= h;
+// What a camera position will cost, before the match is played. Thresholds from two recordings: the pro
+// clip that tracks well has 4.9 px/ft at its worst corner; a phone low on the sideline had 1.0.
+const DETAIL_GOOD = 4, DETAIL_POOR = 2;
+function courtCheck(H, w, h) {
+  const items = [], add = (level, text) => items.push({level, text});
+  if (w < h) add('poor', 'Turn the phone sideways: upright video leaves most of the court out.');
+  const out = CAL_CORNER_TARGETS.filter(([x, y]) => !inFrame(courtToImage(H, x, y), w, h)).length;
+  if (out) add(out > 1 ? 'poor' : 'ok', (out === 1 ? 'One corner is' : out + ' corners are') + ' cut off. Move back or use a wider lens.');
+  else add('good', 'The whole court is in the picture.');
+  const ends = [[10, -8], [10, COURT_L + 8]].filter(([x, y]) => !inFrame(courtToImage(H, x, y), w, h)).length;
+  if (ends) add('ok', 'No room behind ' + (ends === 2 ? 'the baselines' : 'one baseline') + ': players step out of the picture there, and those moments are lost.');
+  else add('good', 'There is room to see players behind both baselines.');
+  const detail = Math.min(...CAL_CORNER_TARGETS.map(([x, y]) => pxPerFoot(H, x, y))) * 720 / h;
+  if (detail < DETAIL_POOR) add('poor', 'The camera is too low, so the far side is squashed flat. Raise it: 8 ft or more makes the biggest difference.');
+  else if (detail < DETAIL_GOOD) add('ok', 'A little higher would show the far side better.');
+  else add('good', 'High enough to see the far side clearly.');
+  const a = courtToImage(H, 0, 22), b = courtToImage(H, COURT_W, 22);
+  if (Math.abs(b[1] - a[1]) > Math.abs(b[0] - a[0])) add('ok', 'Filming from the side works for rallies and positions. Behind a baseline is better for tracking the ball.');
+  const verdict = items.some(i => i.level === 'poor') ? 'poor' : items.some(i => i.level === 'ok') ? 'ok' : 'good';
+  return {verdict, detail, items};
+}
+// Taps from one frame moved to another of the same shape; null when the shapes differ (different framing).
+function rescaleTaps(points, from, to) {
+  if (!from || Math.abs(from[0] / from[1] - to[0] / to[1]) > 0.01) return null;
+  return points.map(([x, y]) => [x * to[0] / from[0], y * to[1] / from[1]]);
+}
+
+if (typeof module !== 'undefined') module.exports = {CAL_CORNER_TARGETS, CAL_KITCHEN_TARGETS, COURT_LINES, fitHomography, courtToImage, reprojectionErrors, worstIndex, pxPerFoot, courtCheck, rescaleTaps};

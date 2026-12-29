@@ -1,6 +1,6 @@
-"""Highlight reel as a background job: start it, poll it, then fetch it.
+"""The shareable clip of the best rally, as a background job: start it, poll it, then fetch it.
 
-The reel is a stream-copy concat of the best rally clips, so it is quick -- but a request that
+Cutting and encoding one rally takes a second or two -- but a request that
 silently waits on ffmpeg gives a phone nothing to show and invites a second tap that starts a
 second build. State is kept in memory per session; the file on disk is the source of truth for
 "ready", so a recalibration (which deletes it) is reflected without any bookkeeping here.
@@ -29,7 +29,7 @@ def status(sdir: Path) -> dict:
         job = _jobs.get(sdir.name)
         if job and job["state"] == "building":
             return {"state": "building", "error": None}
-    if (sdir / "highlights.mp4").exists():
+    if (sdir / media.TOP_RALLY).exists():
         return {"state": "ready", "error": None}
     if job:
         return {"state": job["state"], "error": job["error"]}
@@ -39,11 +39,11 @@ def status(sdir: Path) -> dict:
 def _build(sdir: Path) -> None:
     error = None
     try:
-        if media.build_highlights(sdir) is None:
-            error = "no rally clips available for a highlight reel"
+        if media.build_top_rally(sdir) is None:
+            error = "no rally clip could be made: no rallies were found"
     except Exception as e:
-        log.exception("highlight reel failed for %s", sdir.name)
-        error = f"couldn't build the reel: {e}"
+        log.exception("highlight failed for %s", sdir.name)
+        error = f"couldn't make the clip: {e}"
     with _lock:
         if error:
             _jobs[sdir.name] = {"state": "error", "error": error}
@@ -55,7 +55,7 @@ def start(sdir: Path) -> dict:
     """Begin building unless it is built or already building. Returns the status after the call."""
     with _lock:
         building = _jobs.get(sdir.name, {}).get("state") == "building"
-        if not building and not (sdir / "highlights.mp4").exists():
+        if not building and not (sdir / media.TOP_RALLY).exists():
             _jobs[sdir.name] = {"state": "building", "error": None}
             threading.Thread(target=_build, args=(sdir,), daemon=True, name=f"reel-{sdir.name}").start()
     return status(sdir)

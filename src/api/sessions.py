@@ -4,10 +4,13 @@ import datetime
 import math
 import re
 
-from fastapi import APIRouter, HTTPException
-from fastapi.responses import FileResponse
+from typing import Annotated
+
+from fastapi import APIRouter, HTTPException, Query
+from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel, Field, field_validator
 
+import calibration
 import corrections
 import jobs
 import media
@@ -33,6 +36,11 @@ class Calibration(BaseModel):
     kitchen_px: list[list[float]] | None = Field(default=None, min_length=4, max_length=4)
     self_px: list[float] = Field(min_length=2, max_length=2)
     partner_px: list[float] | None = Field(default=None, min_length=2, max_length=2)
+    # when in the video (seconds) each tap was made: not everyone is on screen at 0:00
+    self_t: float | None = Field(default=None, ge=0, le=86_400, allow_inf_nan=False)
+    partner_t: float | None = Field(default=None, ge=0, le=86_400, allow_inf_nan=False)
+    # [width, height] of the frame the taps were made on, when that isn't the analysed video
+    frame_size: list[Annotated[int, Field(gt=0, le=20_000)]] | None = Field(default=None, min_length=2, max_length=2)
 
     # NaN/Infinity pass plain `float`, then poison the homography and every
     # JSON file derived from it (and last_calibration.json, which persists)
@@ -121,6 +129,8 @@ def sessions(label: str | None = None, opponent: str | None = None,
             "uploaded_at": d.stat().st_mtime,
             **status,
         }
+        # the one thing waiting on the user, if any: Home leads with it
+        row["needs"] = "calibrate" if status.get("stage") == "ingest" and status.get("state") == "done" else None
         if status.get("stage") == "queued":
             row["queue_position"] = jobs.queue_position(d)
         if status.get("stage") == "done":
@@ -133,6 +143,9 @@ def sessions(label: str | None = None, opponent: str | None = None,
             row["avg_rally_hits"] = ev.get("avg_rally_hits")
             row["dupr_band"] = dp.get("band")
             row["dupr_confidence"] = dp.get("confidence")
+            row["unreviewed"] = sum(1 for o in read_artifact(d, "points.json").get("outcomes") or []
+                                    if o.get("winner") == "unknown" and not o.get("corrected"))
+            row["needs"] = "review" if row["unreviewed"] else None
         out.append(row)
     return out
 
@@ -153,7 +166,7 @@ def patch_meta(sid: str, patch: MetaPatch):
     return meta
 
 
-WINNER_VALUES = {"my_team", "opp_team", "unknown"}
+WINNER_VALUES = {"my_team", "opp_team", "unknown", corrections.NOT_POINT}
 
 
 class PointCorrection(BaseModel):
@@ -173,7 +186,7 @@ def _rebuild_points(sdir, data: dict, outcomes: list[dict]) -> dict:
     hit counts don't depend on who won a rally, so they carry over (the per-hit hitter list
     that built them isn't persisted)."""
     rallies = read_artifact(sdir, "events.json").get("rallies", [])
-    summary = summarize(outcomes, "caveat" not in data, rallies, read_artifact(sdir, "shots.json"))
+    summary = summarize(outcomes, data.get("ball_available", "caveat" not in data), rallies, read_artifact(sdir, "shots.json"))
     summary["hits_by_player"] = data.get("hits_by_player", {})
     new_data = {"outcomes": outcomes, **summary}
     atomic_write_json(sdir / "points.json", new_data)
@@ -196,7 +209,8 @@ def correct_point(sid: str, idx: int, patch: PointCorrection):
         outcomes = corrections.apply(outcomes, rallies, corrections.load(sdir))
     else:  # no rally times to key it by: apply it to this analysis only
         row = outcomes[idx]
-        row["winner"] = patch.winner
+        row["not_point"] = patch.winner == corrections.NOT_POINT
+        row["winner"] = "unknown" if row["not_point"] else patch.winner
         if patch.unforced_error is not None:
             row["unforced_error"] = patch.unforced_error
         row["corrected"] = True
@@ -231,6 +245,9 @@ def session(sid: str):
         resp["queue_position"] = jobs.queue_position(sdir)
     meta_f = sdir / "meta.json"
     resp["meta"] = load_json(meta_f)
+    resp["video_duration"] = read_artifact(sdir, "ingest.json").get("duration")
+    if (sdir / calibration.PENDING).exists():
+        resp["calibration_pending"] = True
     for key, fname in (("metrics", "metrics.json"), ("events", "events.json"),
                        ("shots", "shots.json"), ("points", "points.json"),
                        ("dupr", "dupr.json"), ("hits", "hits.json")):
@@ -270,8 +287,16 @@ def set_clip_note(sid: str, n: int, patch: ClipNote):
 
 
 @router.get("/api/session/{sid}/frame")
-def frame(sid: str):
-    f = get_session_dir(sid) / "frame0.jpg"
+def frame(sid: str, t: Annotated[float | None, Query(ge=0, le=86_400, allow_inf_nan=False)] = None):
+    """The first frame, or with `t` the one that many seconds in: at 0:00 the person filming is often
+    still walking into the picture, and the calibration needs a moment when everyone is on court."""
+    sdir = get_session_dir(sid)
+    if t is not None:
+        jpg = media.frame_at(sdir, t)
+        if jpg is None:
+            raise HTTPException(404, "frame not ready")
+        return Response(jpg, media_type="image/jpeg", headers={"Cache-Control": "private, max-age=3600"})
+    f = sdir / "frame0.jpg"
     if not f.exists():
         raise HTTPException(404, "frame not ready")
     return FileResponse(f)
@@ -323,28 +348,20 @@ def _calibratable(status: dict) -> bool:
 
 @router.post("/api/session/{sid}/calibrate")
 def calibrate(sid: str, cal: Calibration):
+    """Mark the court and yourself; starts the analysis. While the video is still being prepared the
+    taps are kept and the analysis starts by itself when it is ready (`pending: true`)."""
     sdir = get_session_dir(sid)
-    if not _calibratable(get_status(sdir)):
-        raise HTTPException(409, "session not ready for calibration")
-    meta = read_artifact(sdir, "meta.json")
-    if meta.get("match_type") == "doubles" and cal.partner_px is None:
+    if read_artifact(sdir, "meta.json").get("match_type") == "doubles" and cal.partner_px is None:
         raise HTTPException(400, "doubles sessions require partner_px")
-    pipeline.clear_derived(sdir)  # keep tracks/ball parquets: pixel-space, reusable
-    atomic_write_json(sdir / "calibration.json", cal.model_dump())
-    # court corners/kitchen corners are worth reusing for a fixed camera setup —
-    # self/partner clicks are NOT saved, those need a fresh click every session
-    frame_f = sdir / "frame0.jpg"
-    frame_size = None
-    if frame_f.exists():
-        info = media.probe_video(frame_f)  # ffprobe reads a still frame fine too
-        if info.get("width") and info.get("height"):
-            frame_size = [info["width"], info["height"]]
-    atomic_write_json(LAST_CALIBRATION_PATH, {
-        "corners_px": cal.corners_px, "kitchen_px": cal.kitchen_px,
-        "frame_size": frame_size,
-    })
-    jobs.enqueue_analyze(sdir)
-    return {"ok": True}
+    with calibration.LOCK:
+        status = get_status(sdir)
+        if status.get("stage") == "ingest" and status.get("state") == "running":
+            calibration.hold(sdir, cal.model_dump())
+            return {"ok": True, "pending": True}
+        if not _calibratable(status):
+            raise HTTPException(409, "session not ready for calibration")
+        calibration.store(sdir, cal.model_dump())
+    return {"ok": True, "pending": False}
 
 
 @router.get("/api/last-calibration")

@@ -7,13 +7,13 @@ from pathlib import Path
 from fastapi import HTTPException
 
 import jobs
+from calibration import LAST_CALIBRATION_PATH  # noqa: F401 -- the API modules take their paths from here
 from jsonio import load_json
 from pipeline import SESSIONS, session_dir
 from session_status import get_status
 
 TRASH = SESSIONS / ".trash"
 UPLOADS = SESSIONS.parent / "uploads"
-LAST_CALIBRATION_PATH = SESSIONS.parent / "last_calibration.json"
 MIN_FREE_BYTES = 2 << 30  # keep this much disk free; below it, refuse uploads
 DEFAULT_PLAYER_NAME = "You"
 

@@ -612,3 +612,42 @@
   .iosnote{margin-top:14px;font-size:13px;line-height:1.5;color:var(--muted)}
   .iosnote b{color:var(--ink)}
   .iosnote summary{color:var(--accent);cursor:pointer;display:flex;align-items:center}
+
+  /* ---- short results, review, needs-you, upload strip, camera check ---- */
+  [hidden]{display:none !important}
+  .needrow{display:flex;align-items:center;justify-content:space-between;gap:14px;padding:12px 14px;margin-top:12px;background:var(--panel2);border-radius:10px;font-size:14px;line-height:1.45}
+  .needrow button{flex:none}
+  .gistlead{font:700 clamp(21px,5.6vw,28px)/1.25 var(--body);margin:4px 0 6px;text-wrap:balance}
+  .gistwhy{font-size:15.5px;line-height:1.5;margin:0;color:var(--muted)}
+  .gistlvl{font-size:13.5px;color:var(--dim);margin:10px 0 0} .gistlvl b{color:var(--ink)}
+  #gistBody h3,#calVerdict h3{font:700 16px/1.3 var(--body);margin:22px 0 6px}
+  #gistBody .mrow b{font-weight:700}
+  .allbtn{display:block;width:100%;margin:0 0 18px}
+  .upstrip{position:fixed;left:12px;right:12px;bottom:calc(12px + env(safe-area-inset-bottom));z-index:210;display:flex;align-items:center;gap:10px;padding:10px 12px;background:var(--panel);border:1px solid var(--line2);border-radius:12px;box-shadow:var(--shlift);overflow:hidden;font-size:14px}
+  .upstrip span{flex:1;min-width:0}
+  .upstrip>i{position:absolute;left:0;bottom:0;height:3px;width:0;background:var(--accent);transition:width .4s}
+  body:has(.calwrap.full) .upstrip{padding:6px 10px;font-size:12.5px} body:has(.calwrap.full) #upStripStop{display:none}
+  body:has(#upStrip:not([hidden])) .calwrap.full .caltools{bottom:calc(66px + env(safe-area-inset-bottom))}
+  body:has(#upStrip:not([hidden])) .calwrap.full .caltime{bottom:calc(120px + env(safe-area-inset-bottom))}
+  body:has(#upStrip:not([hidden])) .wrap{padding-bottom:calc(130px + env(safe-area-inset-bottom))}
+  .caltime{position:absolute;left:8px;right:8px;bottom:60px;z-index:6;display:flex;align-items:center;gap:10px;padding:4px 12px;background:rgba(14,17,22,.82);border-radius:10px}
+  .caltime input{flex:1;min-width:0;accent-color:var(--accent);height:36px;touch-action:auto}
+  .caltime span{font:700 14px var(--body);font-variant-numeric:tabular-nums;min-width:40px;text-align:right}
+  .calwrap.full .caltime{bottom:calc(66px + env(safe-area-inset-bottom))}
+  .verdict{list-style:none;margin:10px 0 0;padding:0}
+  .verdict li{display:flex;gap:12px;padding:10px 0;border-bottom:1px solid var(--line);font-size:14.5px;line-height:1.45}
+  .verdict b{flex:none;width:24px;height:24px;border-radius:50%;display:grid;place-items:center;font-size:13px;color:#04130a;background:var(--green)}
+  .verdict .ok b{background:var(--amber)} .verdict .poor b{background:var(--red);color:#fff}
+  .review{position:fixed;inset:0;z-index:250;background:var(--bg);display:flex;flex-direction:column;gap:12px;padding:calc(10px + env(safe-area-inset-top)) 14px calc(14px + env(safe-area-inset-bottom));overflow:auto}
+  .rvtop{display:flex;align-items:center;gap:12px;font-size:14px} .rvtop span{flex:1;text-align:center;color:var(--muted)}
+  .review video{width:100%;flex:1 1 200px;min-height:180px;max-height:62vh;object-fit:contain;background:#000;border-radius:10px}
+  .rvask{margin:0;font:700 18px/1.3 var(--body);display:flex;justify-content:space-between;align-items:center}
+  .rvgrid{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+  .rvgrid button{min-height:58px;font-size:16px;text-transform:none;letter-spacing:0;font-style:normal;color:var(--ink);background:var(--panel2);box-shadow:none;border:1.5px solid var(--line2)}
+  .rvgrid .win{border-color:var(--green)} .rvgrid .loss{border-color:var(--red)}
+  .rvgrid [aria-pressed="true"],.rvmore [aria-pressed="true"]{outline:3px solid var(--accent);outline-offset:1px}
+  .rvmore{display:flex;justify-content:space-between;gap:8px} .rvmore button{flex:1;padding-left:6px;padding-right:6px}
+  .sharehow{margin-top:16px;font-size:14px;line-height:1.5} .sharehow summary{cursor:pointer;color:var(--accent)}
+  .sharehow ol{padding-left:20px;margin:8px 0} .sharehow li{margin-bottom:6px} .sharehow code{font-size:12px;word-break:break-all;background:var(--panel2);padding:1px 4px;border-radius:4px;user-select:all;-webkit-user-select:all}
+  body:has(#upStrip:not([hidden])) .toast{bottom:calc(92px + env(safe-area-inset-bottom));z-index:260}
+  @media (max-width:480px){ .needrow{flex-wrap:wrap} .needrow>span{flex:1 1 150px} .needrow button{margin-left:auto} }
