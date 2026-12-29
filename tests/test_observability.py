@@ -18,6 +18,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 
 from fastapi.testclient import TestClient
 
+import auth
 import logsetup
 import pipeline
 import jobs
@@ -98,8 +99,7 @@ def test_worker_never_started_is_fine(healthy, monkeypatch):
 
 
 def test_health_is_behind_the_same_auth(healthy, monkeypatch):
-    monkeypatch.setattr(server, "_DINKIQ_PASSWORD", "pw")
-    monkeypatch.setattr(server, "_DINKIQ_PASSWORD_BYTES", b"pw")
+    monkeypatch.setattr(auth, "PASSWORD", b"pw")
     remote = TestClient(server.app, client=("192.168.1.9", 5000))
     assert remote.get("/api/health", headers={"host": "x.example"}).status_code == 401
 

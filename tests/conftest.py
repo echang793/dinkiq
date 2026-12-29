@@ -9,7 +9,7 @@ Two guarantees for every test:
   state can't leak between them. Several tests create, delete and empty
   sessions and the saved calibration -- against real data they destroyed it.
 * It isn't blocked by (or dependent on) a local DINKIQ_PASSWORD/.env --
-  server.py's Basic Auth middleware reads its module globals at request time,
+  the login gate reads auth.PASSWORD at request time,
   so patching them here disables auth regardless of what .env contains.
 """
 
@@ -48,6 +48,6 @@ def _isolated_data_dir():
 
 @pytest.fixture(autouse=True)
 def _disable_auth_for_tests(monkeypatch):
-    import server
-    monkeypatch.setattr(server, "_DINKIQ_PASSWORD", None, raising=False)
-    monkeypatch.setattr(server, "_DINKIQ_PASSWORD_BYTES", None, raising=False)
+    import auth
+    import server  # noqa: F401 -- importing it loads .env and configures auth; patch after that
+    monkeypatch.setattr(auth, "PASSWORD", None)

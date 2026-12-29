@@ -73,6 +73,7 @@ async function api(p, opt) {
     throw e;
   }
   setOffline(false);
+  if (r.status === 401) location.reload();   // login ran out: the server answers the reload with the login page
   if (!r.ok) { const e = await r.json().catch(() => ({})); throw (e.detail || ('HTTP ' + r.status)); }
   return r.json();
 }

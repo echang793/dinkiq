@@ -6,11 +6,10 @@ auth middleware, startup recovery, error handling, and serving the frontend.
 """
 
 import asyncio
-import base64
 import json
 import logging
 import os
-import secrets
+import re
 import shutil
 import tempfile
 import time
@@ -21,8 +20,9 @@ import uvicorn
 from fastapi import FastAPI, Request
 from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response
 
+import auth
 import jobs
 import logsetup
 import pipeline
@@ -55,6 +55,7 @@ def _load_dotenv(path: Path) -> None:
 
 
 _load_dotenv(ROOT / ".env")
+auth.configure()
 
 
 class SafeJSONResponse(JSONResponse):
@@ -116,86 +117,50 @@ async def _validation_error(request: Request, exc: RequestValidationError):
     return SafeJSONResponse(status_code=422, content={"detail": jsonable_encoder(exc.errors())})
 
 
-# ── Optional HTTP Basic Auth for remote access (e.g. via Tailscale Funnel) ──
-# Set DINKIQ_PASSWORD=somepassword (in .env, or the environment directly).
-#
-# A request skips the password only if it is
-#   (a) from the reverse proxy -- carries DINKIQ_PROXY_SECRET in X-Dinkiq-Proxy
-#       (Caddy overwrites that header on every proxied request, after its own
-#       basic_auth has passed), or
-#   (b) genuinely local -- loopback peer, no forwarding headers, loopback Host.
-# The Host header alone is NOT trusted: any client picks its own, and the
-# server used to listen on every interface, so `Host: 127.0.0.1` from anywhere
-# on the LAN/tailnet got full access. (b) still checks Host, but only to keep
-# DNS-rebinding pages (their own name resolving to 127.0.0.1) out.
 DEFAULT_HOST = "127.0.0.1"  # Caddy proxies to 127.0.0.1:8100; nothing else needs the port
 
 
 HOST = os.environ.get("DINKIQ_HOST", "").strip() or DEFAULT_HOST
 
 
-_DINKIQ_PASSWORD = os.environ.get("DINKIQ_PASSWORD", "").strip() or None
-
-
-_DINKIQ_PASSWORD_BYTES = _DINKIQ_PASSWORD.encode() if _DINKIQ_PASSWORD else None
-
-
-_PROXY_SECRET = os.environ.get("DINKIQ_PROXY_SECRET", "").strip() or None
-
-
-_PROXY_SECRET_BYTES = _PROXY_SECRET.encode() if _PROXY_SECRET else None
-
-
-_LOCAL_PEERS = ("127.0.0.1", "::1")
-
-
-_LOCAL_HOSTS = ("127.0.0.1", "localhost", "[::1]")
-
-
-_FORWARDING_HEADERS = ("x-forwarded-for", "x-forwarded-host", "x-forwarded-proto",
-                       "x-real-ip", "forwarded")
-
-
-def _host_without_port(host: str) -> str:
-    host = host.strip().lower()
-    if host.startswith("["):  # [::1]:8100
-        return host[:host.find("]") + 1] if "]" in host else host
-    return host.rsplit(":", 1)[0] if ":" in host else host
-
-
-def _from_trusted_proxy(request: Request) -> bool:
-    if _PROXY_SECRET_BYTES is None:
-        return False
-    provided = request.headers.get("x-dinkiq-proxy", "").encode()
-    return secrets.compare_digest(provided, _PROXY_SECRET_BYTES)
-
-
-def _is_local_request(request: Request) -> bool:
-    peer = request.client.host if request.client else ""
-    if peer not in _LOCAL_PEERS:
-        return False
-    if any(h in request.headers for h in _FORWARDING_HEADERS):
-        return False
-    return _host_without_port(request.headers.get("host", "")) in _LOCAL_HOSTS
+# ── Login (see auth.py for the rules) ──
+def _login_page() -> HTMLResponse:
+    """The login screen, dressed in the launch splash's own icons, launch images and styles so opening
+    the app logged out looks like the same app. 401, because that is what it is (and what the watchdog
+    checks for)."""
+    dash = (STATIC / "dashboard.html").read_text()
+    head = dash[dash.index('<link rel="manifest"'):dash.index("</style>") + len("</style>")]
+    head = re.sub(r'<link rel="preload"[^>]*>\n', "", head)
+    logo = re.search(r'<svg class="splogo".*?</svg>', dash, re.S).group(0)
+    html = (STATIC / "login.html").read_text().replace("{{HEAD}}", head).replace("{{LOGO}}", logo)
+    return HTMLResponse(html, status_code=401, headers={"Cache-Control": "no-store"})
 
 
 @app.middleware("http")
-async def _basic_auth(request, call_next):
-    if _DINKIQ_PASSWORD_BYTES is None:
-        return await call_next(request)
-    if _from_trusted_proxy(request) or _is_local_request(request):
-        return await call_next(request)
-    auth_header = request.headers.get("authorization", "")
-    if auth_header.startswith("Basic "):
-        try:
-            decoded = base64.b64decode(auth_header[6:]).split(b":", 1)
-            provided = decoded[1] if len(decoded) == 2 else b""
-            if secrets.compare_digest(provided, _DINKIQ_PASSWORD_BYTES):
-                return await call_next(request)
-        except Exception:
-            pass
-    return PlainTextResponse("Unauthorized", status_code=401,
-                             headers={"WWW-Authenticate": 'Basic realm="DinkIQ"'})
+async def _require_login(request, call_next):
+    allowed, renew = auth.authorize(request)
+    if not allowed:
+        if auth.wants_page(request):
+            return _login_page()
+        return JSONResponse({"detail": "Please log in again"}, status_code=401, headers={"Cache-Control": "no-store"})
+    response = await call_next(request)
+    if renew and auth.wants_page(request):
+        auth.set_session_cookie(request, response)
+    return response
+
+
+@app.post("/login", include_in_schema=False)
+async def login(request: Request):
+    wait = auth.retry_after()
+    if wait:
+        return JSONResponse({"detail": f"Too many wrong passwords. Try again in {wait // 60 + 1} min."},
+                            status_code=429, headers={"Retry-After": str(wait)})
+    is_json = "json" in request.headers.get("content-type", "")
+    if not auth.check_password(await auth.password_from_body(request) or b""):
+        return JSONResponse({"detail": "Wrong password"}, status_code=401) if is_json else _login_page()
+    response = Response(status_code=204) if is_json else RedirectResponse("./", status_code=303)
+    auth.set_session_cookie(request, response)
+    return response
 
 
 def _mount_prefix(request: Request) -> str:
@@ -301,9 +266,9 @@ def health():
 
 
 if __name__ == "__main__":
-    if _DINKIQ_PASSWORD_BYTES and not _PROXY_SECRET_BYTES:
-        print("warning: DINKIQ_PASSWORD is set but DINKIQ_PROXY_SECRET is not -- "
-              "requests through the reverse proxy will be asked for the password again")
+    if auth.PASSWORD and not os.environ.get("DINKIQ_SESSION_SECRET", "").strip():
+        print("warning: DINKIQ_PASSWORD is set but DINKIQ_SESSION_SECRET is not -- "
+              "every restart will log all devices out")
     logsetup.configure_logging()
     uvicorn.run(app, host=HOST, port=8100,
                 log_config=logsetup.uvicorn_log_config() or uvicorn.config.LOGGING_CONFIG)

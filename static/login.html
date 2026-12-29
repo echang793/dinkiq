@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>DinkIQ — log in</title>
+<!-- The two placeholders are filled from dashboard.html by server._login_page(); don't spell them out here,
+     they would be filled too. Self-contained: only the brand images are reachable while logged out. -->
+{{HEAD}}
+<style>
+:root{color-scheme:dark}
+body{color:#eef3fb;font:16px/1.5 system-ui,-apple-system,sans-serif}
+main{min-height:100vh;min-height:100dvh;box-sizing:border-box;padding:24px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:34px}
+h1{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+form{width:min(300px,100%);display:flex;flex-direction:column;gap:12px}
+label{font-size:14px;color:#8fa3c8}
+input,button{font:inherit;font-size:17px;box-sizing:border-box;width:100%;min-height:50px;border-radius:8px}
+input{background:#0d1830;color:#eef3fb;border:1px solid #2a4066;padding:0 14px}
+input:focus-visible{outline:2px solid #f5c542;outline-offset:1px}
+button{background:#f5c542;color:#0a1428;border:0;font-weight:700;cursor:pointer}
+button:disabled{opacity:.6}
+#err{min-height:24px;margin:0;color:#ff8a8a;font-size:14px;text-align:center}
+</style>
+</head>
+<body>
+<main>
+  <h1>Log in to DinkIQ</h1>
+  {{LOGO}}
+  <form id="f" method="post" action="login">
+    <input type="hidden" name="username" value="dinkiq" autocomplete="username">
+    <label for="pw">Password</label>
+    <input id="pw" name="password" type="password" autocomplete="current-password" required autofocus>
+    <button id="go">Log in</button>
+    <p id="err" role="alert"></p>
+  </form>
+</main>
+<script>
+// Posts in place so the address (and any #/s/<id> link) survives; without scripts the form still works.
+document.getElementById('f').addEventListener('submit', async e => {
+  e.preventDefault();
+  const pw = document.getElementById('pw'), go = document.getElementById('go'), err = document.getElementById('err');
+  go.disabled = true; err.textContent = '';
+  try {
+    const r = await fetch('login', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({password: pw.value})});
+    if (r.ok) { location.reload(); return; }
+    err.textContent = (await r.json().catch(() => ({}))).detail || 'Could not log in';
+    pw.select();
+  } catch (x) { err.textContent = "Can't reach DinkIQ. Check your connection."; }
+  go.disabled = false;
+});
+</script>
+</body>
+</html>
