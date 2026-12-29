@@ -94,10 +94,10 @@ async function loadHeadToHead() {
   } catch (e) {}
   box.innerHTML = html;
 }
-async function doReupload() {
-  const f = $('mReuploadFile').files[0];
-  if (!f || !sid) return;
-  if (!/\.(mp4|mov|m4v)$/i.test(f.name)) return toast('Only MP4 / MOV / M4V files are supported', true);
+function replaceVideo() { pickVideo($('mReuploadFile'), doReupload); }
+async function doReupload(f) {
+  if (!f || !sid) { releaseScreen(); return; }
+  if (!/\.(mp4|mov|m4v)$/i.test(f.name)) { releaseScreen(); return toast('Only MP4 / MOV / M4V files are supported', true); }
   const target = sid;
   const mt = lastSession && lastSession.meta && lastSession.meta.match_type;
   // same chunked, resumable path as a first upload (the old single multipart

@@ -467,7 +467,7 @@
   .knownline{margin-top:10px;font-size:14px;line-height:1.5;color:var(--muted)}
   .knownline b{color:var(--ink)}
 
-  dialog#settings{border:1px solid var(--line2);border-radius:12px;background:var(--panel);color:var(--ink);padding:22px;width:min(420px,calc(100vw - 32px))}
+  dialog#settings{margin:auto;max-height:calc(100dvh - 32px - env(safe-area-inset-top) - env(safe-area-inset-bottom));overflow:auto;border:1px solid var(--line2);border-radius:12px;background:var(--panel);color:var(--ink);padding:22px;width:min(420px,calc(100vw - 32px))}
   dialog#settings::backdrop{background:rgba(0,0,0,.6)}
   .iconbtn{padding:0;width:36px;height:36px;font-size:17px;display:inline-grid;place-items:center;letter-spacing:0}
   /* effects off (reduced motion, touch, or the setting): same treatment as prefers-reduced-motion */
@@ -609,3 +609,6 @@
   .anblock .bar{grid-template-columns:150px 1fr 76px}
   .anblock .bar .val{white-space:nowrap}
   @media (max-width:600px){ .anblock .bar{grid-template-columns:104px 1fr 76px} }
+  .iosnote{margin-top:14px;font-size:13px;line-height:1.5;color:var(--muted)}
+  .iosnote b{color:var(--ink)}
+  .iosnote summary{color:var(--accent);cursor:pointer;display:flex;align-items:center}

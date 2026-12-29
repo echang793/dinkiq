@@ -8,14 +8,14 @@ function setMatchType(t) {
   $('matchSingles').classList.toggle('on', t === 'singles');
   $('matchDoubles').classList.toggle('on', t === 'doubles');
 }
-drop.onclick = () => { if (!uploading) fileIn.click(); };
+drop.onclick = () => { if (!uploading) pickVideo(fileIn, doUpload, resetDrop); };
 drop.ondragover = e => { e.preventDefault(); if (!uploading) drop.classList.add('on'); };
 drop.ondragleave = () => drop.classList.remove('on');
 drop.ondrop = e => { e.preventDefault(); drop.classList.remove('on'); if (!uploading && e.dataTransfer.files[0]) doUpload(e.dataTransfer.files[0]); };
-fileIn.onchange = () => { if (fileIn.files[0]) doUpload(fileIn.files[0]); };
 
 function fmtMB(b){ return (b/1048576).toFixed(1) + ' MB'; }
-const UPLOAD_MAX_BYTES = 2 * 1024 ** 3;   // keep in step with the server's MAX_UPLOAD_BYTES
+const UPLOAD_MAX_GB = 6;   // the server's MAX_UPLOAD_BYTES; tests/test_video_picker.py keeps them in step
+const UPLOAD_MAX_BYTES = UPLOAD_MAX_GB * 1024 ** 3;
 // duration from the file's own metadata, without uploading anything; null when the browser can't tell
 function probeDuration(f) {
   return new Promise(resolve => {
@@ -30,13 +30,15 @@ function probeDuration(f) {
 }
 async function doUpload(f) {
   const ok = /\.(mp4|mov|m4v)$/i.test(f.name);
-  if (!ok) return toast('Only MP4 / MOV / M4V files are supported', true);
+  const refuse = msg => { releaseScreen(); toast(msg, true); };
+  if (!ok) return refuse('Only MP4 / MOV / M4V files are supported');
   // refuse here, in a second, rather than after the first gigabyte has crossed a cellular link
-  if (f.size > UPLOAD_MAX_BYTES) return toast('That file is ' + (f.size / 1024 ** 3).toFixed(1) + ' GB; the limit is 2 GB. Trim it or export at a lower quality first.', true);
-  const dur = await probeDuration(f);
-  if (dur != null && dur < 45) toast('That clip is only ' + Math.round(dur) + ' s long. A rating needs a few minutes of play, so expect "not enough data".', true);
+  if (f.size > UPLOAD_MAX_BYTES) return refuse('That file is ' + (f.size / 1024 ** 3).toFixed(1) + ' GB; the limit is ' + UPLOAD_MAX_GB + ' GB. Trim it or export at a lower quality first.');
   uploading = true;
   drop.classList.add('busy');
+  $('dropTitle').textContent = 'Checking your video'; $('dropSub').textContent = f.name;   // reading its length can take seconds
+  const dur = await probeDuration(f);
+  if (dur != null && dur < 45) toast('That clip is only ' + Math.round(dur) + ' s long. A rating needs a few minutes of play, so expect "not enough data".', true);
   $('dropTitle').textContent = 'Uploading';
   $('dropSub').textContent = f.name;
   $('upBarWrap').style.display = 'block'; $('upMeta').style.display = 'flex';
@@ -167,11 +169,10 @@ function setUpProgress(frac, loaded, total) {
 function resetDrop() {
   drop.classList.remove('busy');
   $('dropTitle').textContent = 'Drop your match film here';
-  $('dropSub').textContent = 'or click to choose · MP4 / MOV / M4V · up to 2 GB';
+  $('dropSub').textContent = 'or click to choose · MP4 / MOV / M4V · up to ' + UPLOAD_MAX_GB + ' GB';
   showPendingUpload();
   $('upBarWrap').style.display = 'none'; $('upMeta').style.display = 'none';
   $('upBar').style.width = '0';
-  fileIn.value = '';
 }
 // an upload that did not finish (reload, phone slept, long dead zone): say so, and that re-picking resumes it
 function showPendingUpload() {

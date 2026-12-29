@@ -30,3 +30,9 @@ def test_the_phone_header_gives_the_nav_its_own_row():
     phone = CSS[CSS.index("@media (max-width:640px){\n    .top{"):]
     phone = phone[:phone.index("\n  }") + 4]
     assert "flex-wrap:wrap" in phone and re.search(r"\.top \.navlist\{[^}]*width:100%", phone)
+
+
+def test_dialogs_are_centred_not_stuck_under_the_notch():
+    """The page's margin reset also wiped the browser's own dialog centring."""
+    rule = re.search(r"dialog#settings\{([^}]*)\}", CSS).group(1)
+    assert "margin:auto" in rule

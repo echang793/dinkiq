@@ -110,18 +110,22 @@ body{margin:0;background:#060c1a}
       <div class="drop" id="drop">
         <div class="ic"><svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg></div>
         <div class="big" id="dropTitle">Drop your match film here</div>
-        <div class="sub" id="dropSub">or click to choose · MP4 / MOV / M4V · up to 2 GB</div>
+        <div class="sub" id="dropSub">or click to choose · MP4 / MOV / M4V · up to 6 GB</div>
         <div class="upbar" id="upBarWrap" style="display:none"><i id="upBar"></i></div>
         <div class="upmeta" id="upMeta" style="display:none"><span id="upName"></span><span><b id="upPct">0%</b> <span id="upMb"></span> <button class="ghost sm" id="upCancel" onclick="event.stopPropagation(); cancelUpload()">Cancel</button></span></div>
       </div>
       <input type="file" id="file" aria-label="Choose a match video" accept=".mp4,.mov,.m4v" style="display:none">
+      <div class="iosnote" id="iosNote" hidden>
+        <b>Choosing from Photos:</b> after you tap Add, Photos will stay open while your iPhone converts the video. It can look stuck for minutes on a full game; the upload starts by itself when Photos closes.
+        <details><summary>Skip the wait next time</summary>On your iPhone: Settings → Camera → Formats → <b>Most Compatible</b>. New videos then need no converting. Already filmed one? Save it to Files and use Choose Files.</details>
+      </div>
       <div id="upWarn"></div>
     </div>
     <details class="card fold" id="filmGuide">
       <summary><h2>How to film a session</h2></summary>
       <ul class="guide">
         <li><b>Mount the phone behind the baseline</b>, centred on the court and 6–10 ft up (a fence, a tripod, a tall bag). Eye level from the ground hides the far side.</li>
-        <li><b>Landscape, 1080p at 30 fps</b>, phone locked still. Turn off anything that zooms or auto-follows.</li>
+        <li><b>Landscape, 1080p at 30 fps</b>, phone locked still. Turn off anything that zooms or auto-follows. On an iPhone, set Camera → Formats to <b>Most Compatible</b> so uploads from Photos start without a long wait.</li>
         <li><b>Get the whole court in frame</b>, including all four corners and the kitchen lines. You can put a corner just outside the frame; you'll tap it anyway.</li>
         <li><b>Keep the players and the ball in the picture</b> the whole point, with good light and no strong sun behind the court.</li>
         <li><b>One game is plenty</b> (10–20 minutes). Short clips under about 45 s of live play give no rating at all.</li>
@@ -348,8 +352,8 @@ body{margin:0;background:#060c1a}
       </div>
       <div class="fld" style="margin-top:10px"><label for="mNotes">Notes</label><textarea id="mNotes" rows="3" placeholder="what worked, what to fix next time…" maxlength="500" style="width:100%;resize:vertical"></textarea></div>
       <div class="metafields" style="margin-top:10px">
-        <input type="file" id="mReuploadFile" aria-label="Choose a replacement video" accept="video/mp4,video/quicktime,video/x-m4v" style="display:none" onchange="doReupload()">
-        <button class="ghost sm" onclick="$('mReuploadFile').click()">Replace video…</button>
+        <input type="file" id="mReuploadFile" aria-label="Choose a replacement video" accept="video/mp4,video/quicktime,video/x-m4v" style="display:none">
+        <button class="ghost sm" onclick="replaceVideo()">Replace video…</button>
         <span class="mut" style="font-size:12px">wrong or corrupt upload? swap the file without losing this session's notes</span>
       </div>
       <div id="h2hBox" style="display:none;margin-top:14px"></div>
@@ -512,6 +516,7 @@ body{margin:0;background:#060c1a}
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
 <script src="static/js/core.js?v={{V}}"></script>
+<script src="static/js/picker.js?v={{V}}"></script>
 <script src="static/js/upload.js?v={{V}}"></script>
 <script src="static/js/processing.js?v={{V}}"></script>
 <script src="static/js/calgeom.js?v={{V}}"></script>

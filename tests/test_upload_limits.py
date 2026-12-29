@@ -1,6 +1,6 @@
 """Upload hardening: disk space, partial caps, declared size, periodic sweeps.
 
-A 2 GB-per-upload limit means little if nothing checks the disk has room, any
+A per-upload limit means little if nothing checks the disk has room, any
 number of partials can be opened, and abandoned ones are only swept when
 somebody happens to start another upload.
 """
@@ -67,7 +67,7 @@ def test_a_chunk_is_refused_once_the_disk_is_nearly_full(monkeypatch):
 
 def test_declared_size_over_the_limit_is_rejected_immediately():
     r = _init(size=uploads.MAX_UPLOAD_BYTES + 1)
-    assert r.status_code == 413  # don't make the phone send 2 GB to find out
+    assert r.status_code == 413  # don't make the phone send gigabytes to find out
 
 
 # ── concurrent partial cap ──────────────────────────────────────────────

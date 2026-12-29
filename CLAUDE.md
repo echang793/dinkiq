@@ -20,17 +20,17 @@ because its absence once made a total remote-access outage invisible:
 - `~/.vantage/scripts/dinkiq-start.sh` — launcher (uses this repo's `.venv`)
 - `~/.vantage/Caddyfile` — reverse-proxies :8100 at the funnel **root**
   (generated from `~/.vantage/projects.json`; do not hand-edit)
-- Public URL: `https://<tailnet-host>/`, gated by Caddy basic_auth (user
-  `eric`, same password as `DINKIQ_PASSWORD`)
+- Public URL: `https://<tailnet-host>/`, behind the app's login page (`DINKIQ_PASSWORD`)
 
-**Auth model** (`server._basic_auth`): the app listens on `127.0.0.1` only and
-skips its password for exactly two kinds of request — one carrying
-`X-Dinkiq-Proxy: $DINKIQ_PROXY_SECRET` (Caddy injects it after its own
-basic_auth; the same value lives in `~/.vantage/caddy.env`, generated via the
-registry's `proxy_secret_env`), or a genuinely local one (loopback peer, loopback
-Host, no `X-Forwarded-*`/`Forwarded`). **Never trust the Host header alone** — it
-was the old exemption and any LAN/tailnet client could forge it. Consequence:
-`http://<lan-ip>:8100` no longer works; use the funnel URL, or localhost.
+**Auth model** (`src/auth.py`): the app does its own login; Caddy only forwards (`"auth": "self"` in `projects.json`, so
+**`auth.py` is the only thing between the internet and the data**). The app listens on `127.0.0.1` only. Allowed: a genuinely
+local request (loopback peer, loopback Host, no `X-Forwarded-*`/`Forwarded`; **never trust the Host header alone**), a valid
+90-day session cookie (HMAC keyed by `DINKIQ_SESSION_SECRET` + the password, so changing `DINKIQ_PASSWORD` logs every device
+out), or the password as Basic credentials (curl). Ten wrong passwords in 5 minutes shut off new logins until they age out.
+Logged out, a page load gets `static/login.html` with a 401 (the watchdog expects that 401) and everything else a JSON 401.
+Never send `WWW-Authenticate`: iOS answers it with a popup over a black screen on every launch. Public without login: only
+`POST /login`, the manifest, and PNGs in `static/icons/` and `static/splash/` (iOS fetches those with no credentials).
+`http://<lan-ip>:8100` does not work; use the funnel URL, or localhost.
 
 The funnel is dedicated to this project: `projects.json` sets
 `"root_project": "dinkiq"`, which makes the `:8081` catch-all proxy here
@@ -72,7 +72,8 @@ without it the server serves fine but every analysis dies with
 
 Config lives in the repo's gitignored `.env`, loaded process-wide by
 `server._load_dotenv()` (so `pipeline` sees it too):
-`DINKIQ_PASSWORD`, `DINKIQ_PROXY_SECRET`, `DINKIQ_PUBLIC_URL` (deep link in notifications),
+`DINKIQ_PASSWORD`, `DINKIQ_SESSION_SECRET` (signs login cookies), `DINKIQ_PUBLIC_URL` (deep link in notifications; its host
+also marks the login cookie Secure),
 `DINKIQ_WEBHOOK_URL` (analysis finished/failed + ingest failed push; URLs containing `ntfy`
 get a plain-text body, anything else Discord/Slack JSON).
 Optional: `DINKIQ_KEEP_RAW_DAYS` (original uploads are swept N days after ingest; default 14,
@@ -81,7 +82,8 @@ it to a temp dir), `DINKIQ_HOST` (bind address, default `127.0.0.1`), `DINKIQ_LO
 
 ## Layout
 
-- `src/server.py` — app wiring: auth middleware, startup recovery, SPA pages, `/api/health`
+- `src/auth.py` — login rules, session cookie, guess limit
+- `src/server.py` — app wiring: login page + middleware, startup recovery, SPA pages, `/api/health`
 - `src/api/` — routes by area: `uploads`, `sessions`, `trash`, `insights`, `exports`, `analysis`, `practice`; `maintenance`
   (hourly sweeps); `common` (paths, `iter_sessions`, shared helpers)
 - `src/pipeline.py` — storage layout only (paths, session ids, derived artifacts)
@@ -102,6 +104,8 @@ it to a temp dir), `DINKIQ_HOST` (bind address, default `127.0.0.1`), `DINKIQ_LO
   stylesheet or script `src` back in `<head>`: it blocks first paint and phones open to a black screen. `boot.js` `splashUntil()` hides it
   once the first view's loader resolves. `static/splash/*.png` (iOS launch images) come from `scripts/make_startup_images.py`; rerun it
   after changing the splash.
+- Choosing a video goes through `picker.js` `pickVideo()`. From Photos (the way it is mainly used), iOS converts the whole clip with the sheet
+  open and no progress before the page gets a `change` event; the page can only warn (`#iosNote`) and keep the screen on.
 - Routes live in the URL hash (`#/`, `#/s/<id>`, `#/sessions`, `#/trends`, `#/practice`, `#/compare?ids=`); `routeSession()` picks the screen a
   session's state calls for. Sample data exists only behind `?demo=1` (banner); a failed fetch shows the offline banner, never fake data.
 - `src/webutil.py` — versioned static serving + gzip that skips media (gzip breaks Range seeking on clips)

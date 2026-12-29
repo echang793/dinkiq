@@ -53,7 +53,7 @@ function showFailed(s) {
   $('procErr').textContent = s.error || 'Something went wrong while processing this video.';
   const ingestFailed = s.stage === 'ingest';
   $('procFixBtns').innerHTML = ingestFailed
-    ? '<button onclick="document.getElementById(\'mReuploadFile\').click()">Replace video</button>'
+    ? '<button onclick="replaceVideo()">Replace video</button>'
     : '<button onclick="startCalib(' + JSON.stringify((s.meta && s.meta.match_type) || null).replace(/"/g, '&quot;') + ')">Recalibrate</button>' +
       '<button class="ghost" onclick="reanalyze()">Re-analyze</button>';
   $('procFixBtns').insertAdjacentHTML('beforeend', '<button class="ghost" onclick="goHome()">Back</button>');

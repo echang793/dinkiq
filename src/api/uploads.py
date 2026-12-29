@@ -25,7 +25,8 @@ router = APIRouter()
 ALLOWED_EXT = {".mp4", ".mov", ".m4v"}
 
 
-MAX_UPLOAD_BYTES = 2 << 30  # 2 GB
+MAX_UPLOAD_GB = 6      # ~45 min of 1080p30 as an iPhone hands it over from Photos (H.264, ~130 MB/min)
+MAX_UPLOAD_BYTES = MAX_UPLOAD_GB << 30
 
 
 WARN_DURATION_S = 30 * 60
@@ -58,7 +59,7 @@ def _upload_part(upload_id: str) -> Path:
 
 
 def sweep_uploads() -> None:
-    """Drop abandoned partials so a failed 2 GB upload can't sit forever."""
+    """Drop abandoned partials so a failed multi-GB upload can't sit forever."""
     if not UPLOADS.exists():
         return
     now = time.time()
@@ -106,10 +107,10 @@ def upload_init(req: UploadInit):
     ext = Path(req.filename).suffix.lower()
     if ext not in ALLOWED_EXT:
         raise HTTPException(400, f"unsupported file type {ext}")
-    if req.session_id is not None:  # replacing a video: fail now, not after 2 GB
+    if req.session_id is not None:  # replacing a video: fail now, not after gigabytes
         refuse_if_busy(get_session_dir(req.session_id))
     if req.size is not None and req.size > MAX_UPLOAD_BYTES:
-        raise HTTPException(413, "upload exceeds 2 GB limit")
+        raise HTTPException(413, f"upload exceeds {MAX_UPLOAD_GB} GB limit")
     free = free_bytes()
     if free - (req.size or 0) < MIN_FREE_BYTES:
         raise HTTPException(507, f"not enough disk space on the server ({free / (1 << 30):.1f} GB free)")
@@ -158,7 +159,7 @@ async def upload_chunk(upload_id: str, request: Request, offset: int = 0):
                 if have > MAX_UPLOAD_BYTES:
                     f.close()
                     part.unlink(missing_ok=True)
-                    raise HTTPException(413, "upload exceeds 2 GB limit")
+                    raise HTTPException(413, f"upload exceeds {MAX_UPLOAD_GB} GB limit")
                 f.write(chunk)
     return {"upload_id": upload_id, "offset": have}
 

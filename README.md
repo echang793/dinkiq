@@ -40,7 +40,7 @@ analysis worker (200 only when everything is fine).
 No real cloud "free tier" can run the torch + YOLO + ffmpeg pipeline (too little
 RAM, or GPU cost per hour). Free option: expose your own Mac via
 [Tailscale Funnel](https://tailscale.com/kb/1223/funnel). The Funnel fronts a Caddy
-reverse proxy (HTTP Basic auth), which proxies to this server on 127.0.0.1:8100 — see
+reverse proxy, which proxies to this server on 127.0.0.1:8100 — see
 **Deployment** in `CLAUDE.md` for the launchd services, watchdog and backups. Quick local
 version:
 
@@ -51,15 +51,15 @@ tailscale funnel 8100              # in another terminal — prints the public h
 ```
 
 (Pointing the Funnel straight at :8100 also works — requests then use the app's own
-password prompt. The production setup goes through Caddy.)
+login page. The production setup goes through Caddy.)
 
 - Your Mac has to stay awake and the server running for friends to reach it.
 - `DINKIQ_PASSWORD` gates everyone except genuinely-local requests (loopback peer,
-  loopback Host, no forwarding headers) with an HTTP Basic Auth prompt (any
-  username, that password) — leave it unset for local-only use. The server
-  listens on 127.0.0.1 only (`DINKIQ_HOST` to change it); a reverse proxy
-  proves itself with `DINKIQ_PROXY_SECRET` via the `X-Dinkiq-Proxy` header.
-  The Host header is never trusted on its own.
+  loopback Host, no forwarding headers) with a login page, remembered for 90 days per
+  device — leave it unset for local-only use. Set `DINKIQ_SESSION_SECRET` to a long random
+  string too, or every restart logs everyone out. Changing the password logs every device
+  out. The server listens on 127.0.0.1 only (`DINKIQ_HOST` to change it), and the Host
+  header is never trusted on its own.
 - `tailscale funnel status` shows the current public URL; `tailscale funnel off`
   stops sharing. **If the machine is renamed the Funnel hostname changes** and the
   old config silently serves nothing — re-run `tailscale funnel --bg <caddy-port>`.

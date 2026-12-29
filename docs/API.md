@@ -6,10 +6,12 @@ every route has exactly one `### `METHOD /path`` heading, using the app's parame
 
 ## Conventions
 
-- **Auth.** With `DINKIQ_PASSWORD` set, every request needs HTTP Basic (any username,
-  that password) unless it is genuinely local or arrives via the reverse proxy carrying
-  `X-Dinkiq-Proxy: $DINKIQ_PROXY_SECRET`. Unauthenticated → `401` plain text with
-  `WWW-Authenticate`. The Host header is never trusted on its own.
+- **Auth.** With `DINKIQ_PASSWORD` set, every request needs the session cookie that
+  `POST /login` (`{password}` → `204` + a 90-day HttpOnly cookie; `401` wrong, `429` after ten
+  wrong in 5 minutes) sets, or HTTP Basic with that password (any username), unless it is
+  genuinely local. Unauthenticated → `401 {"detail"}`, never `WWW-Authenticate`; page loads get
+  the login page, also `401`. Public: the manifest and the icon/launch-image PNGs. The Host
+  header is never trusted on its own.
 - **Errors.** `HTTPException`s are `{"detail": "message"}`; validation failures are `422`
   `{"detail": [{loc, msg, type, input}...]}`. Bulk endpoints answer `200` with an
   `errors[]` list instead of failing the whole call.
@@ -39,7 +41,7 @@ cellular loses a single big POST to one dropped connection). There is no multipa
 ### `POST /upload/init`
 `{filename, match_type?: "singles"|"doubles", size?: bytes, session_id?}` →
 `{upload_id, offset: 0}`. `filename` must end `.mp4`/`.mov`/`.m4v` (`400`). `size` lets the
-server refuse early: `413` over 2 GB, `507` if it won't fit with a 2 GB disk reserve.
+server refuse early: `413` over 6 GB, `507` if it won't fit with a 2 GB disk reserve.
 `session_id` makes this a *replacement* for that session (`404` unknown, `400` malformed,
 `409` still processing). `429` when 6 uploads are already open (idle ones are reclaimed).
 
@@ -53,7 +55,7 @@ Cancel: removes the partial and frees its slot → `{ok: true}` (idempotent; `40
 ### `PUT /upload/{upload_id}`
 Query `offset` (must equal the server's offset), raw bytes as the body → `{upload_id, offset}`.
 `409` on an offset mismatch (`detail` carries the true offset — re-slice and continue),
-`413` past 2 GB, `507` if the disk is nearly full. One writer per upload at a time.
+`413` past 6 GB, `507` if the disk is nearly full. One writer per upload at a time.
 
 ### `POST /upload/{upload_id}/finish`
 `{filename, match_type?, session_id?}` → `{session_id, duration_s, warning?, capture_hint?}`;
