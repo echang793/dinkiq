@@ -82,7 +82,7 @@ def test_run_tracking_passes_device_and_imgsz_and_records_them(monkeypatch, tmp_
     tracking.run_tracking(tmp_path / "v.mp4", tmp_path / "tracks.parquet", tmp_path)
     assert calls[0]["device"] == "mps" and calls[0]["imgsz"] == 960
     meta = json.loads((tmp_path / "tracks.meta.json").read_text())
-    assert meta == {"model": tracking.MODEL_NAME, "imgsz": 960, "device": "mps", "stride": tracking.TRACK_STRIDE}
+    assert meta == {"model": tracking.MODEL_NAME, "imgsz": 960, "device": "mps", "stride": tracking.TRACK_STRIDE, "shirts": True}
 
 
 def test_run_tracking_falls_back_to_cpu_if_mps_fails_before_any_frame(monkeypatch, tmp_path):
@@ -107,7 +107,7 @@ def test_a_cpu_failure_is_not_swallowed(monkeypatch, tmp_path):
 
 def test_tracks_made_with_a_different_model_or_size_are_stale(monkeypatch):
     monkeypatch.delenv("DINKIQ_POSE_IMGSZ", raising=False)
-    cur = {"model": tracking.MODEL_NAME, "imgsz": 960, "device": "mps", "stride": 2}
+    cur = {"model": tracking.MODEL_NAME, "imgsz": 960, "device": "mps", "stride": 2, "shirts": True}
     assert tracking.tracks_are_stale(cur) is False
     assert tracking.tracks_are_stale({**cur, "imgsz": 640}) is True
     assert tracking.tracks_are_stale({**cur, "model": "yolov8n-pose.pt"}) is True
@@ -214,7 +214,7 @@ def _cached(tmp_path, meta):
 def test_stale_cached_tracks_are_discarded_so_detection_reruns(tmp_path, monkeypatch):
     import stages
     monkeypatch.delenv("DINKIQ_POSE_IMGSZ", raising=False)
-    d = _cached(tmp_path, {"model": tracking.MODEL_NAME, "imgsz": 640, "device": "cpu", "stride": 2})
+    d = _cached(tmp_path, {"model": tracking.MODEL_NAME, "imgsz": 640, "device": "cpu", "stride": 2, "shirts": True})
     assert stages.discard_stale_tracks(d) is True
     assert not any((d / n).exists() for n in ("tracks.parquet", "ball.parquet", "tracks.meta.json", "cuts.json"))
 
@@ -222,7 +222,7 @@ def test_stale_cached_tracks_are_discarded_so_detection_reruns(tmp_path, monkeyp
 def test_current_and_legacy_cached_tracks_are_kept(tmp_path, monkeypatch):
     import stages
     monkeypatch.delenv("DINKIQ_POSE_IMGSZ", raising=False)
-    for label, meta in (("current", {"model": tracking.MODEL_NAME, "imgsz": 960, "device": "mps", "stride": 2}),
+    for label, meta in (("current", {"model": tracking.MODEL_NAME, "imgsz": 960, "device": "mps", "stride": 2, "shirts": True}),
                         ("legacy", None)):
         sub = tmp_path / label
         sub.mkdir()

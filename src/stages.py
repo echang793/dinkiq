@@ -20,7 +20,8 @@ from points import MY_TEAM, attribute_hitters, rally_outcomes, side_by_rally, su
 from session_status import get_status, set_status
 from tracking import (PlayerNotFound, TrackIndex, count_secondary_court_tracks,
                       pick_opponent_chains, pick_subject, run_tracking, stitch_subject,
-                      subject_court_positions, tracks_are_stale)
+                      subject_court_positions, tracks_are_stale,
+                      singles_chains)
 
 log = logging.getLogger("dinkiq.stages")
 
@@ -280,13 +281,16 @@ def analyze(sdir: Path) -> None:
         index = TrackIndex(tracks) if len(tracks) else None
         # A tap that lands on nobody fails the analysis with a message that says so
         # (PlayerNotFound -> status error) rather than quietly analysing someone else.
-        subject = pick_subject(tracks, tuple(calib_data["self_px"]))
+        def tapped_at(key: str) -> int | None:
+            return round(calib_data[key] * FPS) if calib_data.get(key) is not None else None
+
+        subject = pick_subject(tracks, tuple(calib_data["self_px"]), at_frame=tapped_at("self_t"))
         partner = None
         identity_issues: list[str] = []
         if doubles and calib_data.get("partner_px"):
             try:
                 partner = pick_subject(tracks, tuple(calib_data["partner_px"]),
-                                       exclude_ids={subject})
+                                       exclude_ids={subject}, at_frame=tapped_at("partner_t"))
             except PlayerNotFound:
                 # the partner is secondary: analyse the subject alone and say so
                 identity_issues.append("partner_not_found")
@@ -294,6 +298,9 @@ def analyze(sdir: Path) -> None:
         subject_ids = index.chain_ids(subject, exclude={partner} if partner is not None else ())
         partner_ids = (index.chain_ids(partner, exclude=set(subject_ids))
                        if partner is not None else [])
+        by_shirt = singles_chains(index, calib, subject) if not doubles and index is not None else None
+        if by_shirt:
+            subject_ids = by_shirt[0]
         chains: dict[str, pd.DataFrame] = {"subject": index.frame_for(subject_ids)}
         if partner is not None:
             chains["partner"] = index.frame_for(partner_ids)
@@ -303,9 +310,12 @@ def analyze(sdir: Path) -> None:
 
         subject_median_y = float(np.median(pos["y"])) if len(pos) else NET_Y
         exclude_ids = set(subject_ids) | set(partner_ids)
-        opp_chains = pick_opponent_chains(
-            tracks, calib, exclude_ids, pos, subject_median_y,
-            n=2 if doubles else 1, index=index)
+        if by_shirt:
+            opp_chains = [by_shirt[1]] if by_shirt[1] else []
+        else:
+            opp_chains = pick_opponent_chains(
+                tracks, calib, exclude_ids, pos, subject_median_y,
+                n=2 if doubles else 1, index=index)
         opponents = [c[0] for c in opp_chains]
         opponent_ids: set[int] = set()
         for i, chain_ids in enumerate(opp_chains):

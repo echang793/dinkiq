@@ -9,6 +9,7 @@ import logging
 import os
 from pathlib import Path
 
+import cv2
 import numpy as np
 import pandas as pd
 from ultralytics import YOLO
@@ -23,8 +24,9 @@ POSE_IMGSZ_DEFAULT = 960   # far-court players are small; 960 sees them better t
 # COCO keypoint indices
 KP_LWRIST, KP_RWRIST = 9, 10
 
+SHIRT_COLS = ("sl", "sa", "sb")   # median Lab colour of the chest, to tell two players apart
 COLUMNS = ["frame", "track_id", "x1", "y1", "x2", "y2", "conf",
-           "lwx", "lwy", "rwx", "rwy"]
+           "lwx", "lwy", "rwx", "rwy", *SHIRT_COLS]
 
 
 TRACK_STRIDE = 2  # process every 2nd frame (15 fps effective); 1 = accuracy mode
@@ -61,7 +63,23 @@ def tracks_are_stale(meta: dict | None) -> bool:
     results are the same either way.)"""
     if not meta:
         return False
-    return meta.get("model") != MODEL_NAME or meta.get("imgsz") != pose_imgsz()
+    return (meta.get("model") != MODEL_NAME or meta.get("imgsz") != pose_imgsz()
+            or not meta.get("shirts"))       # made before shirt colours: needed to follow a singles player
+
+
+def shirt_lab(img: np.ndarray, box) -> tuple[float | None, float | None, float | None]:
+    """Median Lab colour of the middle of the chest, or Nones when there is too little of it. Read from
+    the frame the tracker already decoded, so it costs no second pass."""
+    x1, y1, x2, y2 = (float(v) for v in box)
+    h, w = y2 - y1, x2 - x1
+    ya, yb = int(max(0, y1 + .20 * h)), int(max(0, y1 + .45 * h))
+    xa, xb = int(max(0, x1 + .30 * w)), int(max(0, x1 + .70 * w))
+    roi = img[ya:yb, xa:xb]
+    if roi.shape[0] * roi.shape[1] < 20:
+        return None, None, None
+    step = max(1, min(roi.shape[:2]) // 16)      # a near-camera player is thousands of pixels
+    lab = cv2.cvtColor(np.ascontiguousarray(roi[::step, ::step]), cv2.COLOR_BGR2LAB).reshape(-1, 3)
+    return tuple(float(v) for v in np.median(lab, axis=0))
 
 
 def run_tracking(video: Path, out_parquet: Path, models_dir: Path,
@@ -109,7 +127,8 @@ def run_tracking(video: Path, out_parquet: Path, models_dir: Path,
                         kps = np.zeros((len(ids), 17, 2))
                     for tid, box, conf, kp in zip(ids, xyxy, confs, kps):
                         rows.append((real_f, tid, *box.tolist(), float(conf),
-                                     *kp[KP_LWRIST].tolist(), *kp[KP_RWRIST].tolist()))
+                                     *kp[KP_LWRIST].tolist(), *kp[KP_RWRIST].tolist(),
+                                     *shirt_lab(r.orig_img, box)))
                 if frame_cb is not None:
                     frame_cb(real_f, r.orig_img, xyxy)
                 if progress_cb and i % 30 == 0:
@@ -124,7 +143,7 @@ def run_tracking(video: Path, out_parquet: Path, models_dir: Path,
     df = pd.DataFrame(rows, columns=COLUMNS)
     df.to_parquet(out_parquet, index=False)
     atomic_write_json(out_parquet.with_name("tracks.meta.json"),
-                      {"model": MODEL_NAME, "imgsz": imgsz, "device": device, "stride": stride})
+                      {"model": MODEL_NAME, "imgsz": imgsz, "device": device, "stride": stride, "shirts": True})
     return df
 
 
@@ -158,7 +177,7 @@ def _box_distances(df: pd.DataFrame, click_xy: tuple[float, float]) -> tuple[pd.
 def pick_subject(df: pd.DataFrame, click_xy: tuple[float, float],
                  first_n_frames: int = PICK_WINDOW,
                  exclude_ids: set[int] | frozenset[int] | None = None,
-                 max_dist: float = PICK_MAX_DIST) -> int:
+                 max_dist: float = PICK_MAX_DIST, at_frame: int | None = None) -> int:
     """Track id of the person the user tapped on in the first frame.
 
     The old version returned the nearest track however far away it was: a tap on
@@ -168,24 +187,28 @@ def pick_subject(df: pd.DataFrame, click_xy: tuple[float, float],
     heights of) a detection; the earliest frame with one wins, ties broken by the
     nearest centre; exclude_ids keeps a partner from resolving to the subject. The
     search widens once (to 10 s) for someone not detected yet, then raises
-    PlayerNotFound rather than guessing."""
+    PlayerNotFound rather than guessing.
+
+    at_frame: the moment the user was looking at when they tapped (they may not be on screen at 0:00,
+    when someone is still setting the camera up); the search is then around it, nearest first."""
     if df.empty:
         raise ValueError("no tracks found in video")
     exclude = set(exclude_ids or ())
-    f0 = int(df["frame"].min())
+    f0 = int(df["frame"].min()) if at_frame is None else int(at_frame)
+    away = (df["frame"] - f0).abs()
     for window in dict.fromkeys((first_n_frames, max(first_n_frames, PICK_WIDE_WINDOW))):
-        early = df[(df["frame"] <= f0 + window) & ~df["track_id"].isin(exclude)]
+        early = df[(away <= window) & ~df["track_id"].isin(exclude)]
         if early.empty:
             continue
         d_box, d_ctr = _box_distances(early, click_xy)
         ok = early[d_box <= max_dist]
         if ok.empty:
             continue
-        first = ok[ok["frame"] == ok["frame"].min()]
+        first = ok[away[ok.index] == away[ok.index].min()]
         score = d_box[first.index] * 10.0 + d_ctr[first.index]
         return int(first.loc[score.idxmin(), "track_id"])
-    raise PlayerNotFound("Couldn't find a player where you tapped on the first frame — "
-                         "recalibrate and tap directly on the player.")
+    raise PlayerNotFound("Couldn't find a player where you tapped — recalibrate, slide to a moment "
+                         "when you're clearly visible, and tap the middle of your body.")
 
 
 MAX_STITCH_GAP = 45      # frames the subject may vanish before we stop following
@@ -275,6 +298,69 @@ def stitch_chain_ids(df: pd.DataFrame, first_id: int, exclude_ids=None,
     """Track ids in the person's stitched chain."""
     idx = index or TrackIndex(df)
     return set(idx.chain_ids(first_id, frozenset(exclude_ids or ())))
+
+
+# Following a singles player by shirt colour. Lightness counts for little: the same shirt moves between
+# sun and shade. Measured on one recording: your own fragments sit within ~5 of each other, the
+# opponent ~20 away. Re-check against more footage.
+SHIRT_L_WEIGHT = 0.3
+SHIRT_SAME = 12.0            # further than this from your shirt is not you
+SHIRT_MIN_CONTRAST = 12.0    # players' shirts closer than this can't be told apart
+SHIRT_MIN_FRAMES = 5
+FRAGMENT_ON_COURT = 0.5
+
+
+def _shirt_distance(a, b) -> float:
+    return float(np.sqrt((SHIRT_L_WEIGHT * (a[0] - b[0])) ** 2 + (a[1] - b[1]) ** 2 + (a[2] - b[2]) ** 2))
+
+
+def singles_chains(idx: TrackIndex, calib: CourtCalibration, subject_id: int) -> tuple[list[int], list[int]] | None:
+    """(your fragments, the opponent's fragments) over the whole video, by shirt colour.
+
+    Players walk out of the picture between points and come back under a new id, far too late for
+    position stitching. Every fragment that is mostly on this court goes to whichever of the two shirts
+    it is closer to; two fragments on screen together are never the same person. None when colour can't
+    settle it (not recorded, or both in similar shirts): the caller keeps position stitching."""
+    if not set(SHIRT_COLS) <= set(idx.df.columns):
+        return None
+    frags: dict[int, dict] = {}
+    for tid, g in idx.by_id.items():
+        seen = g[list(SHIRT_COLS)].dropna()
+        if len(seen) < SHIRT_MIN_FRAMES:
+            continue
+        pts = calib.to_court(feet_px(g))
+        on = on_court_mask(pts, margin=4.0, margin_y=BEHIND_BASELINE_FT)
+        frags[tid] = {"lab": seen.median().to_numpy(dtype=float), "n": int(on.sum()), "on": float(on.mean()),
+                      "f0": int(g["frame"].iloc[0]), "f1": int(g["frame"].iloc[-1])}
+    if subject_id not in frags:
+        return None
+    mine = frags[subject_id]["lab"]
+    playing = {t: f for t, f in frags.items() if t == subject_id or f["on"] >= FRAGMENT_ON_COURT}
+    # the opponent's shirt: the most-seen on-court colour that clearly isn't yours
+    others = [f for t, f in playing.items() if _shirt_distance(f["lab"], mine) > SHIRT_MIN_CONTRAST]
+    if not others:
+        return None
+    theirs = max(others, key=lambda f: f["n"])["lab"]
+
+    def claim(cands: list[tuple[float, int]], taken: list[int]) -> list[int]:
+        """Best match first; a fragment that shares screen time with one already claimed is refused."""
+        for _, t in sorted(cands):
+            f = playing[t]
+            if all(min(f["f1"], playing[o]["f1"]) - max(f["f0"], playing[o]["f0"]) <= STITCH_OVERLAP for o in taken):
+                taken.append(t)
+        return taken
+
+    me_cands, opp_cands = [], []
+    for t, f in playing.items():
+        if t == subject_id:
+            continue
+        dm, do = _shirt_distance(f["lab"], mine), _shirt_distance(f["lab"], theirs)
+        if dm <= SHIRT_SAME and dm < do:
+            me_cands.append((dm, t))
+        elif do < dm:
+            opp_cands.append((-f["n"], t))      # their shirt may read very differently in sun and shade: longest first
+    me = claim(me_cands, [subject_id])
+    return me, claim(opp_cands, [])
 
 
 MIN_OPPONENT_FRAMES = 30
