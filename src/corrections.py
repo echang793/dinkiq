@@ -12,6 +12,7 @@ from jsonio import atomic_write_json, load_json
 
 FILE = "corrections.json"
 NOT_POINT = "not_point"
+ERROR_KINDS = ("net", "long", "wide")
 START_TOL_S = 1.0   # a re-detected rally this close to the corrected one is the same rally
 
 
@@ -21,28 +22,36 @@ def load(sdir: Path) -> list[dict]:
     return [c for c in items if isinstance(c, dict) and "start" in c] if isinstance(items, list) else []
 
 
-def _save(sdir: Path, items: list[dict]) -> None:
-    atomic_write_json(sdir / FILE, {"points": items})
+def save(sdir: Path, items: list[dict], rallies: list[dict] | None = None) -> None:
+    """Write the point calls, and the rally edits when given (see rally_edits); otherwise those are kept."""
+    data = load_json(sdir / FILE)
+    atomic_write_json(sdir / FILE, {**(data if isinstance(data, dict) else {}), "points": sorted(items, key=lambda c: c["start"]),
+                                    **({} if rallies is None else {"rallies": rallies})})
 
 
-def set_correction(sdir: Path, start: float, winner: str, unforced_error: bool | None) -> None:
+def set_correction(sdir: Path, start: float, winner: str, unforced_error: bool | None,
+                   error_kind: str | None = None) -> None:
     """Record (or replace) the correction for the rally starting at `start`."""
     items = [c for c in load(sdir) if abs(c["start"] - start) > START_TOL_S / 2]
-    items.append({"start": round(float(start), 2), "winner": winner, "unforced_error": unforced_error})
-    _save(sdir, sorted(items, key=lambda c: c["start"]))
+    items.append({"start": round(float(start), 2), "winner": winner, "unforced_error": unforced_error,
+                  **({"error_kind": error_kind} if error_kind else {})})
+    save(sdir, items)
 
 
 def remove_correction(sdir: Path, start: float) -> None:
-    _save(sdir, [c for c in load(sdir) if abs(c["start"] - start) > START_TOL_S / 2])
+    save(sdir, [c for c in load(sdir) if abs(c["start"] - start) > START_TOL_S / 2])
 
 
 def original(outcome: dict) -> dict:
     """The heuristic's own answer for an outcome, with any correction taken back off."""
     out = {k: v for k, v in outcome.items()
-           if k not in ("corrected", "auto_winner", "auto_unforced_error", "not_point")}
+           if k not in ("corrected", "auto_winner", "auto_unforced_error", "auto_error_kind", "not_point")}
     if outcome.get("corrected"):
         out["winner"] = outcome.get("auto_winner", outcome.get("winner"))
         out["unforced_error"] = outcome.get("auto_unforced_error", outcome.get("unforced_error"))
+        out.pop("error_kind", None)
+        if outcome.get("auto_error_kind"):
+            out["error_kind"] = outcome["auto_error_kind"]
     return out
 
 
@@ -66,5 +75,12 @@ def apply(outcomes: list[dict], rallies: list[dict], items: list[dict]) -> list[
             row["winner"], row["not_point"] = "unknown", True
         if c.get("unforced_error") is not None:
             row["unforced_error"] = c["unforced_error"]
+        kind = row.pop("error_kind", None)
+        if kind:
+            row["auto_error_kind"] = kind
+        if c.get("error_kind"):
+            row["error_kind"] = c["error_kind"]
+        elif kind and (row["winner"], row["unforced_error"]) == (row["auto_winner"], row["auto_unforced_error"]):
+            row["error_kind"] = kind        # the user agrees with the analysis, so its detail still holds
         row["corrected"] = True
     return out

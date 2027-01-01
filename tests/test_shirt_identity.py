@@ -18,7 +18,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 
 import tracking
 from court import CourtCalibration
-from tracking import SHIRT_COLS, PlayerNotFound, TrackIndex, pick_subject, shirt_lab, singles_chains
+from shirts import singles_chains
+from tracking import SHIRT_COLS, PlayerNotFound, TrackIndex, pick_subject, shirt_lab
 
 # 10 px per foot, straight down: court x,y (ft) -> px (100 + 10x, 100 + 10y)
 CAL = CourtCalibration([[100, 100], [300, 100], [300, 540], [100, 540]])

@@ -139,7 +139,7 @@ meta. `played_at` must be a real `YYYY-MM-DD` (`""` clears it). `context` ∈
 this is how `known_dupr` and `context` are unset); a field not sent is left alone.
 
 ### `PATCH /session/{sid}/points/{idx}`
-`{winner: "my_team"|"opp_team"|"unknown"|"not_point", unforced_error?: bool}` — override a detected rally
+`{winner: "my_team"|"opp_team"|"unknown"|"not_point", unforced_error?: bool, error_kind?: "net"|"long"|"wide"}` — override a detected rally
 winner; recomputes the points summary and the serve-placement / shot-type breakdowns
 (`404` index out of range). The fix is stored in `corrections.json`, keyed by the rally's start
 time, so a recalibration or reprocess **re-applies** it to the freshly detected rallies (a
@@ -150,6 +150,21 @@ sound) is stored as `winner: "unknown", not_point: true` and counts toward nothi
 ### `DELETE /session/{sid}/points/{idx}`
 Undo a correction: the rally goes back to what the analysis said. Idempotent — a rally that was
 never corrected comes back unchanged (`404` index out of range). Returns the new `points.json`.
+
+### `PATCH /session/{sid}/rallies/{idx}`
+`{start, end}` (seconds into the video) — trim or extend a rally. This and the three routes below rebuild hits, points
+and the rating from saved artifacts and return `{events, points, hits, shots, dupr}`. Edits are stored in
+`corrections.json` (`rallies`) and survive a reprocess; point calls and clip notes move along. `400` no length or
+outside the video, `404` no such rally, `409` it runs into a neighbour or the session isn't `done`.
+
+### `POST /session/{sid}/rallies/{idx}/join`
+This rally and the next were one point. `409` if there is no next rally.
+
+### `POST /session/{sid}/rallies/{idx}/split`
+`{at}` — it was two points, divided at that second. `400` if `at` is not inside the rally.
+
+### `DELETE /session/{sid}/rallies/{idx}/edit`
+Back to what the analysis found for the stretch this rally's edit covers.
 
 ### `PATCH /session/{sid}/clip/{n}/note`
 `{note}` (≤500 chars; empty removes it) → `{clip_notes}`.
@@ -198,6 +213,11 @@ for the "who are we tracking" overlay. `200` with nulls (never `404`) when track
 ### `GET /session/{sid}/synergy`
 Doubles partner positioning report, computed on demand. `{available: false, reason}` for
 singles or missing data; `409` unless `done`.
+
+### `POST /court-guess`
+Body: one frame as JPEG or PNG (≤12 MB, ≤40 MP). Looks for the court lines and answers
+`{found: true, corners_px, kitchen_px, frame_size}` in that picture's pixels (same order as `calibrate`), or
+`{found: false}` when it isn't sure. A suggestion for the user to check; nothing is stored. `400` not a picture, `413` too large.
 
 ### `POST /session/{sid}/calibrate`
 ```json

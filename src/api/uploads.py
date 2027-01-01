@@ -15,6 +15,7 @@ from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, Field, field_validator
 
 import auth
+import flight
 import pipeline
 import media
 import session_status
@@ -302,7 +303,7 @@ def _replace_video(sdir: Path, incoming: Path, filename: str) -> dict:
     pipeline.clear_derived(sdir)
     (sdir / "calibration.json").unlink(missing_ok=True)
     for name in ("video.mp4", "audio.wav", "frame0.jpg", "tracks.parquet",
-                 "ball.parquet", "tracks.meta.json", "cuts.json", "ingest.json"):
+                 "ball.parquet", flight.CANDS, "tracks.meta.json", "cuts.json", "ingest.json"):
         (sdir / name).unlink(missing_ok=True)
     meta = load_json(sdir / "meta.json")
     meta["filename"] = filename

@@ -4,6 +4,7 @@
    that only exist on the live backend, so demo mode just hides the cards. */
 
 const MOMENT_LABELS = {
+  action: 'Every rally',
   longest: 'Longest rally', won: 'Points won', lost: 'Points lost', unforced_errors: 'Unforced errors',
   serves: 'Serves', drive: 'Drives', dink: 'Dinks', drop: 'Drops', medium: 'Medium-paced shots',
 };
@@ -13,7 +14,7 @@ const fmtN = v => v == null ? '—' : (Math.abs(v - Math.round(v)) < 0.005 ? Str
 const signed = v => (v > 0 ? '+' : v < 0 ? '−' : '') + fmtN(Math.abs(v));
 
 function resetInsights() {
-  moments = null; momentKind = null; playUntil = null; queueOn = false; tlNow = -1;
+  moments = null; momentKind = null; playUntil = null; queueOn = false; tlNow = -1; $('actBar').hidden = true;
   ['changesCard', 'analyticsCard', 'timelineWrap', 'matchWrap'].forEach(id => { $(id).style.display = 'none'; });
   ['momentChips', 'pointMoments', 'shotMoments', 'momentPanel'].forEach(id => { $(id).innerHTML = ''; });
   const v = $('matchVideo');
@@ -41,12 +42,48 @@ async function loadGist() {
   const d = lastSession && lastSession.dupr;
   const level = d && d.available ? '<p class="gistlvl">Your play resembles <b>~' + fmtBand(d.band) + '</b> (likely ' + fmtBand(d.band_low) + '–' + fmtBand(d.band_high) + ') · ' +
     CONF_WORDS[confLevel(d)][0].toLowerCase() + (d.calibrated ? '' : ', uncalibrated') + '</p>' : '';
+  if ($('gistBody').contains($('matchWrap'))) { closeMoments(); homeMatchPlayer(); $('matchWrap').style.display = 'none'; }   // rebuilding the card would destroy the player
   $('gistBody').innerHTML = '<p class="gistlead">' + esc(g.takeaway) + '</p><p class="gistwhy">' + esc(g.detail) + '</p>' + level +
     (g.unreviewed ? '<div class="needrow"><span>' + (g.unreviewed === 1 ? '1 rally has' : g.unreviewed + ' rallies have') + ' no result yet. Watch and tap who won.</span><button onclick="goReview()">Review</button></div>' : '') +
+    (g.action && g.action.rallies > 1 ? '<button type="button" class="ghost" id="actBtn" onclick="watchAction()">▶ Watch all ' + g.action.rallies + ' rallies · ' + fmtClock(g.action.seconds) + '</button><div id="actPlayer"></div>' : '') +
     (g.clips.length ? '<h3>Worth watching</h3><div id="gistPlayer"></div>' + g.clips.map((c, i) =>
       '<button type="button" class="mrow" id="gc' + i + '" onclick="playGist(' + i + ')"><span><b>' + esc(c.why) + '</b><br><span class="mut">' + esc(c.label) + '</span></span><span class="play">▶ watch</span></button>').join('') : '') +
     (g.drill ? '<h3>Practice this</h3><div class="coach">' + tipSVG + '<span><b>' + esc(g.drill.name) + '</b> · ' + esc(g.drill.reps) + '<br>' + esc(g.drill.description) + '</span></div>' : '');
   $('gistCard').hidden = false;
+}
+/* ---------------- only the action: every rally back to back ---------------- */
+const ACT_SPEEDS = [1, 1.5, 2];
+let actRate = 1;
+async function watchAction() {
+  const v = $('matchVideo');
+  if (!moments) { await loadMoments(); if (!moments) { toast('Could not load the rallies', true); return; } }
+  if (!(moments.action || []).length) return;
+  closeMoments();
+  $('actPlayer').append($('matchWrap'));
+  momentKind = 'action';
+  v.playbackRate = actRate;
+  playMoment(0, true);
+}
+function actionStep(d) { const i = queueIdx + d; if (momentKind === 'action' && moments.action[i]) playMoment(i, true); }
+function actionSpeed() {
+  actRate = ACT_SPEEDS[(ACT_SPEEDS.indexOf(actRate) + 1) % ACT_SPEEDS.length];
+  $('matchVideo').playbackRate = actRate; $('actSpeed').textContent = actRate + '×';
+}
+function actionUI() {
+  const on = momentKind === 'action' && queueOn;
+  $('actBar').hidden = !on;
+  if (!on) { $('matchVideo').playbackRate = 1; return; }
+  const o = (lastSession.points && lastSession.points.outcomes || [])[moments.action[queueIdx].rally] || {};
+  $('actText').textContent = 'Rally ' + (queueIdx + 1) + ' of ' + moments.action.length + (isMyTeam(o.winner) ? ' · won' : isOppTeam(o.winner) ? ' · lost' : '');
+}
+// The player's own slider still works: carry on from the rally it was dropped on, or the next one.
+function actionFollow(t) {
+  const list = moments.action, cur = list[queueIdx];
+  if (t >= cur.start - 0.6 && t < cur.end) return;
+  let i = list.findIndex(m => m.end > t + 0.05);
+  if (i < 0) { $('matchVideo').pause(); queueOn = false; playUntil = null; actionUI(); return; }
+  if (t < list[i].start - 0.6) { playMoment(i, true); return; }
+  queueIdx = i; playUntil = list[i].end; actionUI();
 }
 // one player, shared: it moves to where it was asked for
 function homeMatchPlayer() { $('matchHome').after($('matchWrap')); }
@@ -179,7 +216,7 @@ function renderTimeline() {
 function seekRally(i) {
   homeMatchPlayer();
   const r = lastSession.events.rallies[i];
-  queueOn = false; momentKind = null; $('momentPanel').innerHTML = '';
+  queueOn = false; momentKind = null; $('momentPanel').innerHTML = ''; actionUI();
   seekWindow(Math.max(0, r.start - 1.5), r.end + 1.5);
 }
 function updatePlayhead() {
@@ -194,22 +231,27 @@ function updatePlayhead() {
 }
 
 /* ---------------- the match player ---------------- */
+let seekGen = 0, seekPending = false;
 function seekWindow(start, end) {
-  const v = $('matchVideo');
+  const v = $('matchVideo'), gen = ++seekGen;
   $('matchWrap').style.display = 'block';
   if (!v.getAttribute('src')) { v.preload = 'metadata'; v.src = BASE + '/api/session/' + sid + '/video'; }
   playUntil = end;
+  seekPending = true;
   v.play().catch(() => {});          // inside the tap, so phones allow it; the seek below lands before anything is seen
   let tries = 0;
   (function go() {
-    if (v.readyState >= 1) { v.currentTime = start; v.play().catch(() => {}); return; }
+    if (gen !== seekGen) return;     // another clip was asked for meanwhile
+    if (v.readyState >= 1) { if (Math.abs(v.currentTime - start) > 0.3) v.currentTime = start; seekPending = false; v.play().catch(() => {}); return; }
     if (++tries < 100) setTimeout(go, 100);
   })();
-  if (!noMotion()) v.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  if (!noMotion() && !(queueOn && queueIdx)) v.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
 }
 $('matchVideo').addEventListener('timeupdate', () => {
   updatePlayhead();
   const v = $('matchVideo');
+  if (seekPending || v.seeking) return;
+  if (queueOn && momentKind === 'action') { actionFollow(v.currentTime); return; }
   if (playUntil != null && v.currentTime >= playUntil) {
     playUntil = null;
     if (queueOn && momentKind && queueIdx + 1 < moments[momentKind].length) playMoment(queueIdx + 1, true);
@@ -229,11 +271,11 @@ async function loadMoments() {
   $('momentChips').innerHTML = chips(['longest', 'won', 'lost', 'unforced_errors', 'serves', 'drive', 'dink', 'drop', 'medium']);
   $('pointMoments').innerHTML = chips(['won', 'lost', 'unforced_errors']);
   $('shotMoments').innerHTML = chips(['serves', 'drive', 'dink', 'drop', 'medium']);
-  if (momentKind) showMomentsList();   // a correction while a list is open: keep it in step
+  if (momentKind && momentKind !== 'action') showMomentsList();   // a correction while a list is open: keep it in step
 }
 function showMoments(kind) {
   if (!moments || !(moments[kind] || []).length) return;
-  momentKind = kind; queueOn = false;
+  momentKind = kind; queueOn = false; actionUI();
   homeMatchPlayer();
   showMomentsList();
   $('matchWrap').scrollIntoView({ behavior: noMotion() ? 'auto' : 'smooth', block: 'center' });
@@ -257,11 +299,12 @@ function playMoment(i, keepQueue) {
   document.querySelectorAll('.mrow').forEach(el => el.classList.remove('playing'));
   const row = $('mom' + i); if (row) row.classList.add('playing');
   seekWindow(list[i].start, list[i].end);
+  actionUI();
 }
 function playAllMoments() { playMoment(0, true); }
 function closeMoments() {
   momentKind = null; queueOn = false; $('momentPanel').innerHTML = '';
-  const v = $('matchVideo'); v.pause(); playUntil = null;
+  const v = $('matchVideo'); v.pause(); playUntil = null; actionUI();
 }
 
 /* ---------------- the best rally as one clip: made in the background, then shared ---------------- */

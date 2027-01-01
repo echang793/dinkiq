@@ -4,7 +4,7 @@ import datetime
 import math
 import re
 
-from typing import Annotated
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, HTTPException, Query
 from fastapi.responses import FileResponse, Response
@@ -172,6 +172,7 @@ WINNER_VALUES = {"my_team", "opp_team", "unknown", corrections.NOT_POINT}
 class PointCorrection(BaseModel):
     winner: str
     unforced_error: bool | None = None
+    error_kind: Literal["net", "long", "wide"] | None = None      # where the error went, if they said
 
     @field_validator("winner")
     @classmethod
@@ -205,7 +206,8 @@ def correct_point(sid: str, idx: int, patch: PointCorrection):
         raise HTTPException(404, "rally index out of range")
     rallies = read_artifact(sdir, "events.json").get("rallies", [])
     if idx < len(rallies):
-        corrections.set_correction(sdir, rallies[idx]["start"], patch.winner, patch.unforced_error)
+        corrections.set_correction(sdir, rallies[idx]["start"], patch.winner, patch.unforced_error,
+                                   patch.error_kind)
         outcomes = corrections.apply(outcomes, rallies, corrections.load(sdir))
     else:  # no rally times to key it by: apply it to this analysis only
         row = outcomes[idx]
@@ -259,8 +261,9 @@ def session(sid: str):
 
 @router.get("/api/session/{sid}/clip/{n}")
 def clip(sid: str, n: int):
-    f = get_session_dir(sid) / "clips" / f"rally_{n:02d}.mp4"
-    if not f.exists():
+    sdir = get_session_dir(sid)
+    f = media.rally_clip(sdir, n, read_artifact(sdir, "events.json").get("rallies") or [])
+    if f is None:
         raise HTTPException(404, "clip not found")
     return FileResponse(f, media_type="video/mp4")
 

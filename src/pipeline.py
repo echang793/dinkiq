@@ -9,6 +9,7 @@ resumable:
   calibration.json   court corners + subject click (written by the API)
   tracks.parquet     all person tracks (pixel space; survives recalibration)
   ball.parquet       ball candidates/track (pixel space)
+  ball_cands.parquet moving yellow specks in the original upload (pixel space); see flight.py
   positions.parquet  subject court positions
   metrics.json events.json shots.json points.json dupr.json   derived results
   status.json        {stage, state, error?}   (see session_status)
@@ -58,15 +59,19 @@ def session_dir(sid: str) -> Path:
 # are pixel-space (calibration-independent) and deliberately survive so
 # recalibration takes seconds instead of re-running detection
 DERIVED = ["positions.parquet", "metrics.json", "events.json", "hits.json", "shots.json",
-           "points.json", "dupr.json"]
+           "points.json", "dupr.json", "bounces.parquet"]
 
 
-def clear_derived(sdir: Path) -> None:
-    for name in DERIVED:
-        (sdir / name).unlink(missing_ok=True)
+def clear_clips(sdir: Path) -> None:
     for name in ("top_rally.mp4", "highlights.mp4"):   # the shareable clip, and its old five-rally version
         (sdir / name).unlink(missing_ok=True)
     clips = sdir / "clips"
     if clips.exists():
         for f in clips.iterdir():
-            f.unlink()
+            f.unlink(missing_ok=True)
+
+
+def clear_derived(sdir: Path) -> None:
+    for name in DERIVED:
+        (sdir / name).unlink(missing_ok=True)
+    clear_clips(sdir)

@@ -172,7 +172,8 @@ def test_calls_are_saved_in_order_one_at_a_time_and_only_open_rallies_are_asked(
     """ + REVIEW_JS.replace("'use strict';", "") + """
     (async () => {
       openReview(); console.log(JSON.stringify(rv.list));
-      rvCall('lost_ue'); rvPrev(); rvCall('won'); rvCall('not_point');      // changed my mind about the first
+      rvCall('lost_ue'); if (rv.at !== 0) console.log('moved on before asking how it ended');
+      rvCall('lost_ue', 'net'); rvPrev(); rvCall('won'); rvCall('not_point');      // changed my mind about the first
       await new Promise(r => setTimeout(r, 60));
       console.log(JSON.stringify(log)); console.log(rv);
     })();"""
@@ -192,3 +193,77 @@ def test_an_error_you_called_is_yours_whoever_the_app_thought_hit_last():
     assert analytics.extras(ev, [], {"outcomes": outs}, {}, None)["errors"]["total"] == 1
     labels = [m["label"] for m in analytics.moments(ev, {"outcomes": outs}, {})["unforced_errors"]]
     assert "your error" in labels[0] and "opponent's error" in labels[1]
+
+
+def test_saying_how_your_errors_ended_shows_up_in_the_short_version():
+    d = _session(n=5)
+    for i in range(4):
+        r = client.patch(f"/api/session/{d.name}/points/{i}", json={
+            "winner": "opp_team", "unforced_error": True, "error_kind": "net" if i < 3 else "wide"})
+        assert r.status_code == 200
+    g = client.get(f"/api/session/{d.name}/gist").json()
+    assert "3 of them into the net" in g["detail"]
+    assert g["action"]["rallies"] == 5 and g["action"]["seconds"] > 0
+
+
+def test_a_couple_of_errors_are_not_called_a_pattern():
+    d = _session(n=5)
+    for i, kind in enumerate(["net", "wide"]):
+        client.patch(f"/api/session/{d.name}/points/{i}", json={"winner": "opp_team", "unforced_error": True, "error_kind": kind})
+    for i in (2, 3):
+        _say(d.name, i, "my_team")
+    assert "into the net" not in client.get(f"/api/session/{d.name}/gist").json()["detail"]
+
+
+EDIT_SETUP = """
+    const el = {}; const mk = id => el[id] = el[id] || {style: {}, hidden: true, currentTime: 0, readyState: 4, duration: 99, dataset: {}, addEventListener() {},
+      play: async () => {}, pause() {}, removeAttribute() {}, load() {}, setAttribute() {}};
+    globalThis.$ = mk; globalThis.document = {body: {style: {}}, querySelectorAll: () => [], addEventListener() {}};
+    globalThis.history = {replaceState() {}}; globalThis.DEMO = false; globalThis.BASE = ''; globalThis.sid = 's1';
+    const log = []; globalThis.toast = () => {}; globalThis.fmtClock = String; globalThis.showResults = () => {}; globalThis.nav = () => {};
+    globalThis.isMyTeam = w => w === 'my_team'; globalThis.isOppTeam = w => w === 'opp_team';
+    const u = () => ({winner: 'unknown'}), R = (a, b) => ({start: a, end: b, hits: 3});
+    globalThis.lastSession = {events: {rallies: [R(0, 3), R(10, 20), R(30, 33)]}, points: {outcomes: [u(), u(), u()]}};
+"""
+
+
+def _node(body):
+    out = subprocess.run(["node", "-e", EDIT_SETUP + REVIEW_JS.replace("'use strict';", "") + body],
+                         capture_output=True, text=True, timeout=20)
+    assert out.returncode == 0, out.stderr
+    return [json.loads(x) for x in out.stdout.split("\n") if x]
+
+
+def test_splitting_a_rally_mid_review_asks_about_both_halves_and_keeps_the_rest():
+    """Edits renumber the rallies; calls already on their way to the server must land before that."""
+    sent, listed, at, body = _node("""
+    globalThis.api = async (p, o) => { await new Promise(r => setTimeout(r, 5)); log.push(o ? o.method + ' ' + p : p);
+      if (!p.endsWith('/split')) return {};
+      body = JSON.parse(o.body);
+      return {events: {rallies: [R(0, 3), {...R(10, 14), window: [10, 14]}, {...R(15, 20), window: [14.01, 20]}, R(30, 33)]}, points: {outcomes: [u(), u(), u(), u()]}}; };
+    let body;
+    (async () => { openReview(); rvCall('won'); rvFixToggle(); $('rvVideo').currentTime = 14; await rvEdit('split');
+      for (const x of [log, rv.list, rv.at, body]) console.log(JSON.stringify(x)); })();""")
+    assert sent == ["PATCH /session/s1/points/0", "POST /session/s1/rallies/1/split"]
+    assert listed == [0, 1, 2, 3] and at == 1 and body == {"at": 14}
+
+
+def test_a_refused_edit_leaves_the_review_where_it_was():
+    listed, at, busy = _node("""
+    globalThis.api = async () => { throw 'that runs into the next rally; join them instead'; };
+    (async () => { openReview(); rvNext(); rvFixToggle(); await rvEdit('end');
+      for (const x of [rv.list, rv.at, rv.busy]) console.log(JSON.stringify(x)); })();""")
+    assert listed == [0, 1, 2] and at == 1 and busy is False
+
+
+def test_fix_timing_from_the_results_opens_that_rally_even_when_it_is_already_called():
+    listed, at, fix = _node("""
+    lastSession.points.outcomes[2] = {winner: 'my_team', corrected: true};
+    fixTiming(2); openReview(); for (const x of [rv.list, rv.at, rv.fix]) console.log(JSON.stringify(x));""")
+    assert listed == [0, 1, 2] and at == 2 and fix is True
+
+
+def test_reloading_the_short_version_does_not_destroy_the_player_parked_in_it():
+    js = (Path(__file__).resolve().parent.parent / "static/js/insights.js").read_text()
+    body = js[js.index("async function loadGist"):]
+    assert -1 < body.find("homeMatchPlayer()") < body.index("$('gistBody').innerHTML")

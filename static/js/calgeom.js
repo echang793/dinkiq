@@ -59,7 +59,35 @@ function fitHomography(pairs, scale) {
 
 function courtToImage(H, x, y) {
   const s = H[8], X = x / COURT_L, Y = y / COURT_L, w = H[6] * X + H[7] * Y + 1;
-  return [(H[0] * X + H[1] * Y + H[2]) / w * s, (H[3] * X + H[4] * Y + H[5]) / w * s];
+  return bendOut([(H[0] * X + H[1] * Y + H[2]) / w * s, (H[3] * X + H[4] * Y + H[5]) / w * s], H[9], s, H[10]);
+}
+/* An ultra-wide lens bends the court lines. One number, fitted to all eight taps; mirrors court.py (_straighten,
+   _measure_bend) so the green lines show what the analysis will use. w, h: the frame. */
+const MAX_BEND = 0.3, BEND_MUST_EXPLAIN = 0.5, BEND_MIN_MISFIT = 3 / 1280;
+function straighten([x, y], bend, w, h) {
+  const dx = x - w / 2, dy = y - h / 2, k = Math.max(1 - bend * (dx * dx + dy * dy) / (w * w / 4), 0.2);
+  return [w / 2 + dx / k, h / 2 + dy / k];
+}
+function bendOut(p, bend, w, h) {
+  if (!bend) return p;
+  const ux = p[0] - w / 2, uy = p[1] - h / 2;
+  let k = 1;
+  for (let i = 0; i < 20; i++) k = Math.max(1 - bend * k * k * (ux * ux + uy * uy) / (w * w / 4), 0.2);
+  return [w / 2 + ux * k, h / 2 + uy * k];
+}
+function fitCourt(pairs, w, h) {
+  const fit = bend => {
+    const flat = pairs.map(([c, p]) => [c, straighten(p, bend, w, h)]), H = fitHomography(flat, w);
+    return H && { H, bend, off: reprojectionErrors(H, flat).reduce((s, e) => s + e * e, 0) / pairs.length };
+  };
+  const straight = fit(0);
+  if (!straight) return null;
+  let best = straight;
+  if (pairs.length === 8 && Math.sqrt(straight.off) > BEND_MIN_MISFIT * w) {
+    for (let i = 1; i <= 60; i++) { const f = fit(MAX_BEND * i / 60); if (f && f.off < best.off) best = f; }
+    if (best.off > (1 - BEND_MUST_EXPLAIN) * straight.off) best = straight;
+  }
+  return best.H.concat([best.bend, h]);
 }
 // how far each tap is from where the fitted court says that point should be (image px)
 function reprojectionErrors(H, pairs) {
@@ -103,4 +131,4 @@ function rescaleTaps(points, from, to) {
   return points.map(([x, y]) => [x * to[0] / from[0], y * to[1] / from[1]]);
 }
 
-if (typeof module !== 'undefined') module.exports = {CAL_CORNER_TARGETS, CAL_KITCHEN_TARGETS, COURT_LINES, fitHomography, courtToImage, reprojectionErrors, worstIndex, pxPerFoot, courtCheck, rescaleTaps};
+if (typeof module !== 'undefined') module.exports = {CAL_CORNER_TARGETS, CAL_KITCHEN_TARGETS, COURT_LINES, fitHomography, fitCourt, courtToImage, reprojectionErrors, worstIndex, pxPerFoot, courtCheck, rescaleTaps};

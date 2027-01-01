@@ -111,3 +111,23 @@ def test_taps_move_between_sizes_of_the_same_shape_only():
     assert run("return g.rescaleTaps([[1920, 1080]], [3840, 2160], [1280, 720]);") == [[640, 360]]
     assert run("return g.rescaleTaps([[1, 1]], [4032, 3024], [1280, 720]);") is None
     assert run("return g.rescaleTaps([[1, 1]], null, [1280, 720]);") is None
+
+
+def test_the_preview_bends_with_a_wide_lens_exactly_like_the_server_does():
+    """Real taps from an ultra-wide phone: straight green lines sat up to 19 px off correct taps and called them wrong."""
+    import sys
+    sys.path.insert(0, str(JS.parent.parent.parent / "src"))
+    import numpy as np
+    from court import CORNER_TARGETS, KITCHEN_TARGETS, CourtCalibration
+    taps = [[911.5, 454.5], [1194.6, 489.7], [-54.7, 492.0], [282.7, 455.4], [701.5, 460.4], [817.1, 513.8], [387.7, 517.4], [499.8, 460.7]]
+    cal = CourtCalibration(taps[:4], taps[4:])
+    got = run(f"""const taps = {json.dumps(taps)}, tg = g.CAL_CORNER_TARGETS.concat(g.CAL_KITCHEN_TARGETS);
+      const k = 1.5, pairs = taps.map((p, i) => [tg[i], p.map(v => v * k)]), H = g.fitCourt(pairs, 1280 * k, 720 * k);
+      return {{bend: H[9], at: tg.map(t => g.courtToImage(H, t[0], t[1]).map(v => v / k)), worst: Math.max(...g.reprojectionErrors(H, pairs)) / k}};""")
+    assert cal.bend > 0.05 and abs(got["bend"] - cal.bend) <= 0.01
+    assert np.abs(np.array(got["at"]) - cal.to_image(np.vstack([CORNER_TARGETS, KITCHEN_TARGETS]))).max() < 4
+    assert got["worst"] < 15
+
+
+def test_an_ordinary_lens_is_left_straight():
+    assert run(pairs_js() + "return g.fitCourt(pairs, 1000, 562)[9];") == 0

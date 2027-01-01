@@ -297,3 +297,14 @@ def test_the_full_video_supports_range_requests_for_seeking():
 def test_video_404_before_it_exists():
     d = _done_session("novid")
     assert client.get(f"/api/session/{d.name}/video").status_code == 404
+
+
+def test_the_action_is_every_real_rally_in_order_without_replaying_any_second():
+    ev = {"rallies": [{"start": 10.0, "end": 14.0, "hits": 4}, {"start": 16.0, "end": 20.0, "hits": 5},
+                      {"start": 40.0, "end": 41.0, "hits": 2}, {"start": 60.0, "end": 66.0, "hits": 6}]}
+    pts = {"outcomes": [{"winner": "unknown"}, {"winner": "my_team"}, {"winner": "unknown", "not_point": True},
+                        {"winner": "opp_team"}]}
+    m = analytics.moments(ev, pts, {})["action"]
+    assert [c["rally"] for c in m] == [0, 1, 3]                     # the one marked "not a point" is skipped
+    assert all(a["end"] <= b["start"] for a, b in zip(m, m[1:]))    # lead-in and follow-through must not overlap
+    assert analytics.moments({"rallies": ev["rallies"]}, {}, {})["action"]      # works before anything is scored

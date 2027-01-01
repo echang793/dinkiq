@@ -24,6 +24,7 @@ const CAL_COLORS = i => i < 4 ? '#5b82e8' : i < 8 ? '#f0a63d' : i === 8 ? '#ff5c
 let calClicks = [], calImg = null, lastCalibration = null;
 // Where the frames come from: the server's copy of `sid`, or (job/check) a video still on this device.
 let calJob = null, calCheck = false, calLocal = null;
+let calStartGen = 0, calDuration = 0;      // one marking session; the length of its video
 let calT = 0, calTimes = [], calFrameGen = 0, calSeekTimer = null;   // the moment shown, and the moment each tap was made
 const calView = { s: 1, tx: 0, ty: 0 };
 let calW = 0, calH = 0, calDpr = 1, calFull = false, calPanMode = false;
@@ -39,6 +40,7 @@ function startCalib(mt, opts = {}) {
   if (mt) setMatchType(mt);
   stopPoll();
   setCalFull(false);
+  calStartGen++; calGuess = ''; calGuessUI();
   calJob = opts.job || null; calCheck = !!opts.check; calLocal = opts.local || (calJob && calJob.local) || null;
   calT = 0; calTimes = [];
   $('calTitle').textContent = calCheck ? 'Check your camera spot' : 'Mark the court';
@@ -49,13 +51,14 @@ function startCalib(mt, opts = {}) {
     ? 'Touch and hold: a magnifier appears above your finger. Slide to the exact spot, then lift. Drag a placed point to fix it. Pinch to zoom; two fingers to pan.'
     : 'Click to place a point. Scroll to zoom; hold Shift and drag (or press Pan) to move around. Drag any placed point to adjust it.';
   calImg = null;
+  const timed = setupCalTime();
   loadCalFrame(0).then(ok => {
     if (!ok) return;
     sizeCal(); calFit(); recomputeFit(); updateCalUI();
     checkLastCalibration();
     if (matchMedia('(pointer:coarse)').matches && innerWidth < 800) setCalFull(true);
+    timed.then(guessCourt);
   });
-  setupCalTime();
   updateCalUI();
 }
 // Show the frame at `t`. A later request wins; the picture only changes once the new one is ready.
@@ -73,9 +76,11 @@ async function loadCalFrame(t) {
   return true;
 }
 async function setupCalTime() {
+  calDuration = 0;
   let dur = calLocal && calLocal.duration;
   if (!calLocal && !DEMO) { const mine = sid; try { dur = (await api('/session/' + mine)).video_duration; } catch (e) {} if (sid !== mine) return; }
   if (!dur || dur < 1) return;
+  calDuration = dur;
   const r = $('calT');
   r.max = Math.floor(dur * 2) / 2; r.value = 0; $('calTText').textContent = '0:00';
   $('calTime').hidden = false;
@@ -85,6 +90,50 @@ function calSeek(v) {
   $('calTText').textContent = fmtClock(t);
   clearTimeout(calSeekTimer);
   calSeekTimer = setTimeout(() => loadCalFrame(t), calLocal ? 40 : 140);   // while dragging, only where it settles
+}
+
+/* ---------- finding the court for them ----------
+   The server looks at one frame (a shrunk picture of it, also while the video is still uploading) and the user
+   only checks. Any tap of their own ends it; no answer just means marking by hand, as before. */
+let calGuess = '';     // '' | 'looking' | 'check'
+async function guessCourt() {
+  const gen = calStartGen, still = () => gen === calStartGen && calGuess === 'looking' && !calClicks.length;
+  if (DEMO) return;
+  calGuess = 'looking'; calGuessUI();
+  for (const at of [0, 0.3, 0.6]) {
+    const t = Math.round(at * calDuration * 2) / 2;
+    if (at && !t) break;
+    if (at && !(await loadCalFrame(t))) break;
+    if (!still() || !calImg) break;
+    let r;
+    try {
+      const k = Math.min(1, 1280 / calImg.width), c = document.createElement('canvas');
+      c.width = Math.round(calImg.width * k); c.height = Math.round(calImg.height * k);
+      c.getContext('2d').drawImage(calImg, 0, 0, c.width, c.height);
+      const blob = await new Promise(done => c.toBlob(done, 'image/jpeg', 0.9));
+      r = await api('/court-guess', { method: 'POST', headers: { 'Content-Type': 'image/jpeg' }, body: blob });
+      if (!still()) break;
+      if (r.found) {
+        calClicks = rescaleTaps([...r.corners_px, ...r.kitchen_px], r.frame_size, [c.width, c.height]).map(p => p.map(v => v / k));
+        calTimes = calClicks.map(() => calT); calGuess = 'check';
+        calGuessUI(); recomputeFit(); updateCalUI(); drawCal();
+        return;
+      }
+    } catch (e) { break; }
+  }
+  if (gen !== calStartGen || calGuess !== 'looking') return;
+  calGuess = ''; calGuessUI();
+}
+function calGuessUI() {
+  $('calGuess').hidden = !calGuess;
+  $('calGuessText').textContent = calGuess === 'check' ? 'Found your court. Do the green lines sit on the real lines? Drag any point that is off.' : 'Looking for the court… or start tapping.';
+  $('calGuessYes').hidden = $('calGuessNo').hidden = calGuess !== 'check';
+}
+function calGuessDone(ok) {
+  calGuess = ''; calGuessUI();
+  if (!ok) { resetCal(); return; }
+  updateCalUI(); drawCal();
+  if (calCheck) { setCalFull(false); showVerdict(); }
 }
 
 /* ---------- view ---------- */
@@ -147,7 +196,7 @@ function recomputeFit() {
   const tg = CAL_CORNER_TARGETS.concat(CAL_KITCHEN_TARGETS);
   const pairs = [];
   for (let i = 0; i < n; i++) pairs.push([tg[i], calClicks[i]]);
-  calFitH = fitHomography(pairs, calImg.width);
+  calFitH = fitCourt(pairs, calImg.width, calImg.height);
   if (calFitH && n === 8) calFitErrs = reprojectionErrors(calFitH, pairs);
 }
 function calBadLimit() { return 0.012 * (calImg ? calImg.width : 1280); }   // ~15 px on a 1280-wide frame
@@ -194,10 +243,17 @@ function updateCalUI() {
   } else {
     fit.textContent = '';
   }
-  $('calGo').disabled = n !== total;
+  $('calGo').disabled = n !== total || calGuess === 'check';
 }
 
 /* ---------- drawing ---------- */
+// one court line, in pieces when the lens bends it
+function strokeCourtLine(ctx, a, b, place) {
+  const n = calFitH[9] ? 16 : 1, pts = [];
+  for (let i = 0; i <= n; i++) pts.push(place(courtToImage(calFitH, a[0] + (b[0] - a[0]) * i / n, a[1] + (b[1] - a[1]) * i / n)));
+  if (!pts.flat().every(v => isFinite(v) && Math.abs(v) < 1e5)) return;
+  ctx.beginPath(); pts.forEach((p, i) => i ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1])); ctx.stroke();
+}
 function drawCal() {
   const c = $('calCanvas');
   if (!c || !calW) return;
@@ -212,10 +268,8 @@ function drawCal() {
   if (calFitH) {
     ctx.save(); ctx.lineWidth = 2; ctx.strokeStyle = 'rgba(74,222,128,.95)';
     COURT_LINES.forEach(([a, b], k) => {
-      const p = toScreen(courtToImage(calFitH, a[0], a[1])), q = toScreen(courtToImage(calFitH, b[0], b[1]));
-      if (![...p, ...q].every(v => isFinite(v) && Math.abs(v) < 1e5)) return;
       ctx.setLineDash(k < 4 ? [] : [7, 5]);
-      ctx.beginPath(); ctx.moveTo(p[0], p[1]); ctx.lineTo(q[0], q[1]); ctx.stroke();
+      strokeCourtLine(ctx, a, b, toScreen);
     });
     ctx.restore();
   }
@@ -224,7 +278,7 @@ function drawCal() {
     const [x, y] = toScreen(pt);
     const dragging = calG && calG.type === 'move' && calG.i === i;
     const off = calFitErrs && calFitErrs[i] > limit;
-    ctx.globalAlpha = i < 8 && calClicks.length >= 8 && calClicks.length < steps.length ? 0.3 : 1;   // out of the way while tapping a person
+    ctx.globalAlpha = i < 8 && calClicks.length >= 8 && calClicks.length < steps.length && !calGuess ? 0.3 : 1;   // out of the way while tapping a person
     ctx.beginPath(); ctx.arc(x, y, (dragging ? 15 : 12) + 2, 0, 7); ctx.fillStyle = off ? '#f0a63d' : 'rgba(0,0,0,.55)'; ctx.fill();
     ctx.beginPath(); ctx.arc(x, y, dragging ? 15 : 12, 0, 7); ctx.fillStyle = CAL_COLORS(i); ctx.fill();
     ctx.fillStyle = '#fff'; ctx.font = '800 10px Archivo, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
@@ -254,11 +308,7 @@ function drawLoupe(sx, sy) {
   if (calFitH) {
     ctx.strokeStyle = 'rgba(74,222,128,.9)'; ctx.lineWidth = 1.5;
     COURT_LINES.forEach(([a, b]) => {
-      const p = courtToImage(calFitH, a[0], a[1]), q = courtToImage(calFitH, b[0], b[1]);
-      const f = v => [(v[0] - ip[0]) * calView.s * 3 + size / 2, (v[1] - ip[1]) * calView.s * 3 + size / 2];
-      const P = f(p), Q = f(q);
-      if (![...P, ...Q].every(v => isFinite(v) && Math.abs(v) < 1e5)) return;
-      ctx.beginPath(); ctx.moveTo(P[0], P[1]); ctx.lineTo(Q[0], Q[1]); ctx.stroke();
+      strokeCourtLine(ctx, a, b, v => [(v[0] - ip[0]) * calView.s * 3 + size / 2, (v[1] - ip[1]) * calView.s * 3 + size / 2]);
     });
   }
   ctx.strokeStyle = '#fff'; ctx.lineWidth = 1.5; ctx.beginPath();
@@ -272,7 +322,7 @@ const cpos = e => { const r = calCanvas.getBoundingClientRect(); return [e.clien
 function hitPoint(x, y, radius) {
   // tapping a person: they stand ON the court, so its markers must not catch the tap (they can be
   // dragged again once everything is placed)
-  const n = calClicks.length, people = n >= 8 && n < calSteps().length;
+  const n = calClicks.length, people = n >= 8 && n < calSteps().length && calGuess !== 'check';
   let best = -1, bd = radius;
   calClicks.forEach((p, i) => { if (people && i < 8) return; const s = toScreen(p), d = Math.hypot(s[0] - x, s[1] - y); if (d <= bd) { bd = d; best = i; } });
   return best;
@@ -312,13 +362,14 @@ calCanvas.addEventListener('pointerdown', e => {
     calG = { type: 'move', i: hit, dx: sp[0] - x, dy: sp[1] - y, orig: calClicks[hit].slice(), x, y, t0: performance.now(), far: Math.hypot(sp[0] - x, sp[1] - y) > 14 };
     setTarget(x, y); return;
   }
-  if (calClicks.length >= total) { calG = { type: 'pan', x, y, tx: calView.tx, ty: calView.ty }; return; }
+  if (calClicks.length >= total || calGuess === 'check') { calG = { type: 'pan', x, y, tx: calView.tx, ty: calView.ty }; return; }
+  if (calGuess) { calGuess = ''; calGuessUI(); }       // they started marking it themselves
   calG = { type: 'place', lift: touch ? CAL_LIFT : 0, touch, x, y, t0: performance.now(), moved: 0 };
   setTarget(x, y);
 });
 calCanvas.addEventListener('pointermove', e => {
   if (!calPtrs.has(e.pointerId)) {                // hovering mouse: show the loupe like a cursor
-    if (e.pointerType === 'mouse' && calImg && calImg.complete && !calPanMode && calClicks.length < calSteps().length) {
+    if (e.pointerType === 'mouse' && calImg && calImg.complete && !calPanMode && calGuess !== 'check' && calClicks.length < calSteps().length) {
       const [x, y] = cpos(e); calG = null; drawCal(); drawLoupe(x, y);
     }
     return;
@@ -356,7 +407,7 @@ function endPointer(e, cancelled) {
       drawCal(); return;
     }
     calTimes[calClicks.length] = calT; calClicks.push(ip);
-  } else if (g.type === 'move' && g.far && performance.now() - g.t0 < 220 && (g.moved || 0) < 8 && calClicks.length < calSteps().length) {
+  } else if (g.type === 'move' && g.far && performance.now() - g.t0 < 220 && (g.moved || 0) < 8 && calClicks.length < calSteps().length && !calGuess) {
     // a plain tap beside an existing point means "the next one goes here", not "nudge that one"
     calClicks[g.i] = g.orig; calG = null; hideLoupe();
     const ip = toImg(...cpos(e));
@@ -368,7 +419,7 @@ function endPointer(e, cancelled) {
     else { calClicks[g.i] = g.orig; toast('That point has to stay inside the picture', true); }
   }
   recomputeFit(); updateCalUI(); drawCal();
-  if (calClicks.length === calSteps().length && calFull) setCalFull(false);   // done: back to the page to review and analyze
+  if (calClicks.length === calSteps().length && calFull && !calGuess) setCalFull(false);   // done: back to the page to review and analyze
 }
 calCanvas.addEventListener('pointerup', e => endPointer(e, false));
 calCanvas.addEventListener('pointercancel', e => endPointer(e, true));
@@ -380,8 +431,8 @@ calCanvas.addEventListener('wheel', e => {
 }, { passive: false });
 
 /* ---------- actions ---------- */
-function undoCal() { calClicks.pop(); recomputeFit(); updateCalUI(); drawCal(); }
-function resetCal() { calClicks = []; recomputeFit(); updateCalUI(); drawCal(); }
+function undoCal() { calGuess = ''; calGuessUI(); calClicks.pop(); recomputeFit(); updateCalUI(); drawCal(); }
+function resetCal() { calGuess = ''; calGuessUI(); calClicks = []; recomputeFit(); updateCalUI(); drawCal(); }
 
 async function checkLastCalibration() {
   const btn = $('calReuseBtn');
@@ -401,6 +452,7 @@ function reuseLastCalibration() {
   const taps = [...lastCalibration.corners_px, ...(lastCalibration.kitchen_px || [])];
   const fitted = rescaleTaps(taps, lastCalibration.frame_size, [calImg.width, calImg.height]);
   if (!fitted) toast('That court was marked on a differently shaped picture. Check the green lines before analyzing.', true);
+  calGuess = ''; calGuessUI();
   calClicks = fitted || taps; calTimes = [];
   recomputeFit(); updateCalUI(); drawCal();
 }

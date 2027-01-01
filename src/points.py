@@ -15,7 +15,7 @@ Heuristic, gated by available signal:
 
 import numpy as np
 
-from court import BOUNCE_LOOKUP_WINDOW_S, COURT_L, NET_Y, first_bounce_after, on_court
+from court import BOUNCE_LOOKUP_WINDOW_S, COURT_L, COURT_W, NET_Y, first_bounce_after
 
 OUT_MARGIN = 0.5  # ft tolerance around the boundary when calling a bounce "out"
 NET_TOL_FT = 1.0  # a bounce this close to the net line can't be assigned to a side
@@ -63,19 +63,18 @@ def side_by_rally(rallies: list[dict], pos) -> list[int]:
     return out
 
 
-def _out_kind(y: float) -> str:
-    """An out ball is LONG when it passed a baseline, otherwise it left through a sideline (WIDE)."""
-    return "long" if y < -OUT_MARGIN or y > COURT_L + OUT_MARGIN else "wide"
-
-
 def rally_outcomes(rallies: list[dict], hit_times: np.ndarray, hitters: list[str],
-                   bounces_court=None, my_side_by_rally: list[int] | None = None) -> list[dict]:
+                   bounces_court=None, my_side_by_rally: list[int] | None = None,
+                   sure: list[bool] | None = None, into_net: list[bool] | None = None) -> list[dict]:
     """Per rally: server, last_hitter, winner, unforced_error (None if unknown).
 
     server / last_hitter are individual player labels; winner is always a team label
     ("my_team" / "opp_team") or "unknown". bounces_court=None means no usable ball
     track, so no winner can be called. my_side_by_rally (see side_by_rally) lets a
-    shot into the net be recognised; without it only in/out is checked."""
+    shot into the net be recognised; without it only in/out is checked. Bounces may
+    carry `ex`/`ey`, how far off (feet) their x and y can be: whatever that leaves open is not called. `sure`:
+    per hit, was it seen and not just heard; a rally that ends on a hit nobody saw isn't called either. `into_net`: per hit,
+    the ball was seen to stop at the net."""
     out = []
     for ri, r in enumerate(rallies):
         idx = [i for i, t in enumerate(hit_times)
@@ -88,29 +87,38 @@ def rally_outcomes(rallies: list[dict], hit_times: np.ndarray, hitters: list[str
         last_hitter = hitters[last_i]
         row = {"server": hitters[idx[0]], "last_hitter": last_hitter,
                "winner": "unknown", "unforced_error": None}
-        if last_hitter not in TEAM_OF or bounces_court is None:
+        if last_hitter not in TEAM_OF or bounces_court is None or (sure is not None and not sure[last_i]):
             out.append(row)
             continue
         team = TEAM_OF[last_hitter]
         other_team = "opp_team" if team == "my_team" else "my_team"
+        if into_net is not None and into_net[last_i]:
+            row.update(winner=other_team, unforced_error=True, error_kind="net")
+            out.append(row)
+            continue
         b = first_bounce_after(bounces_court, float(hit_times[last_i]))
         if b is None:
             out.append(row)
             continue
         my_side = my_side_by_rally[ri] if my_side_by_rally and ri < len(my_side_by_rally) else 0
         hitter_side = my_side if team == "my_team" else -my_side
+        bx, by = float(b["x"]), float(b["y"])
+        ex, ey = (float(b[k]) if k in b and np.isfinite(b[k]) else 0.0 for k in ("ex", "ey"))
         if hitter_side:
-            if abs(float(b["y"]) - NET_Y) <= NET_TOL_FT:
+            if abs(by - NET_Y) <= max(NET_TOL_FT, ey):
                 out.append(row)             # at the net line: can't tell which side
                 continue
-            if np.sign(float(b["y"]) - NET_Y) == hitter_side:   # landed on the hitter's own side
+            if np.sign(by - NET_Y) == hitter_side:   # landed on the hitter's own side
                 row.update(winner=other_team, unforced_error=True, error_kind="net")
                 out.append(row)
                 continue
-        if on_court(float(b["x"]), float(b["y"]), margin=OUT_MARGIN):
+        past_side = max(-bx, bx - COURT_W)          # feet beyond the nearest sideline / baseline (negative: inside)
+        past_end = max(-by, by - COURT_L)
+        side_tol, end_tol = max(OUT_MARGIN, ex), max(OUT_MARGIN, ey)
+        if past_side > side_tol or past_end > end_tol:
+            row.update(winner=other_team, unforced_error=True, error_kind="long" if past_end > end_tol else "wide")
+        elif (ex <= OUT_MARGIN or past_side < -ex) and (ey <= OUT_MARGIN or past_end < -ey):
             row.update(winner=team, unforced_error=False)
-        else:
-            row.update(winner=other_team, unforced_error=True, error_kind=_out_kind(float(b["y"])))
         out.append(row)
     return out
 

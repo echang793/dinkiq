@@ -3,8 +3,12 @@
 import json
 import logging
 import subprocess
+import time
 from pathlib import Path
 
+import pandas as pd
+
+import flight
 import notify
 from jsonio import atomic_write_json, load_json
 from pipeline import FPS
@@ -150,6 +154,24 @@ def _friendly_error(raw_error: str) -> str:
     return raw_error
 
 
+def rally_clip(sdir: Path, i: int, rallies: list[dict], duration: float | None = None) -> Path | None:
+    """clips/rally_NN.mp4, cut if it isn't there yet. None when there is no such rally or no video."""
+    out = sdir / "clips" / f"rally_{i:02d}.mp4"
+    if out.exists():
+        return out
+    if not 0 <= i < len(rallies) or not (sdir / "video.mp4").exists():
+        return None
+    out.parent.mkdir(exist_ok=True)
+    start = max(0.0, rallies[i]["start"] - HIGHLIGHT_PAD_S)
+    end = rallies[i]["end"] + HIGHLIGHT_PAD_S
+    tmp = out.with_name(f".{out.name}")
+    # stream copy: keyframe-aligned (may start slightly early — fine, it's padding)
+    _run(["ffmpeg", "-y", "-ss", f"{start:.2f}", "-i", str(sdir / "video.mp4"), "-t",
+          f"{(min(duration, end) if duration else end) - start:.2f}", "-c", "copy", "-an", "-f", "mp4", str(tmp)])
+    tmp.replace(out)
+    return out
+
+
 TOP_RALLY = "top_rally.mp4"
 HIGHLIGHT_PAD_S = 1.5      # lead-in before the first hit and follow-through after the last
 
@@ -235,3 +257,23 @@ def ingest(sdir: Path, raw: Path) -> None:
         msg = _friendly_error(str(e))
         set_status(sdir, "ingest", "error", msg)
         notify.notify_webhook(sdir, ok=False, error=msg, what="prepare the video")
+
+
+def scan_ball(sdir: Path, width: int, height: int) -> pd.DataFrame | None:
+    """The ball specks: cached, or read from the original upload (from the 720p video once that has been swept).
+    None when it fails: the analysis goes on without it, and nothing half-made is kept."""
+    out = sdir / flight.CANDS
+    try:
+        if out.exists():
+            return pd.read_parquet(out)
+        src = next(iter(sorted(sdir.glob("raw.*"))), sdir / "video.mp4")
+        t0 = time.monotonic()
+        cands = flight.scan(src, width, height)
+        tmp = out.with_name("." + out.name)
+        cands.to_parquet(tmp, index=False)
+        tmp.replace(out)
+        log.info("ball scan of %s (%s): %d specks in %.0f s", sdir.name, src.name, len(cands), time.monotonic() - t0)
+        return cands
+    except Exception:
+        log.exception("ball scan failed for %s; going on without it", sdir.name)
+        return None

@@ -233,7 +233,8 @@ def shot_report(hit_times: np.ndarray, subject_hits: np.ndarray, ball: pd.DataFr
                 corners_px: list[list[float]], bounces_court: pd.DataFrame,
                 fps: float, hitters: list[str] | None = None,
                 ws: pd.DataFrame | None = None) -> dict:
-    if ball_stats.get("coverage", 0.0) < MIN_COVERAGE:
+    confirmed = ball_stats.get("confirmed")        # the sounds already proved this path is the ball (flight.sync)
+    if not confirmed and ball_stats.get("coverage", 0.0) < MIN_COVERAGE:
         return {"available": False,
                 "reason": f"ball track coverage {ball_stats.get('coverage', 0):.0%} "
                           f"below {MIN_COVERAGE:.0%} — pose/audio metrics only",
@@ -242,7 +243,7 @@ def shot_report(hit_times: np.ndarray, subject_hits: np.ndarray, ball: pd.DataFr
     presence = ball_presence(ball, hit_times, ball_stats.get("frames", 0) / fps, fps)
     ball_stats = {**ball_stats, "hit_ball_rate": presence["hit_rate"],
                   "chance_ball_rate": presence["chance_rate"], "hit_ball_lift": presence["lift"]}
-    if (len(hit_times) >= MIN_HITS_FOR_PRESENCE
+    if (not confirmed and len(hit_times) >= MIN_HITS_FOR_PRESENCE
             and (presence["lift"] < HIT_LIFT_MIN or presence["hit_rate"] < HIT_RATE_MIN)):
         return {"available": False,
                 "reason": f"a ball track follows only {presence['hit_rate']:.0%} of hits vs "

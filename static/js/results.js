@@ -283,7 +283,7 @@ function renderPoints(pt, ev) {
     const fixBtns = (i, o) => DEMO ? '' :
       '<span class="ptfix" onclick="event.stopPropagation()"><select class="fixsel" aria-label="Fix the result of rally ' + (i + 1) + '" onchange="fixPoint(' + i + ', this)">' +
       '<option value="">Fix…</option><option value="won">I won it</option><option value="won_ue">I won — their error</option>' +
-      '<option value="lost">I lost it</option><option value="lost_ue">I lost — my error</option><option value="unclear">Unclear</option><option value="not_point">Not a point</option>' +
+      '<option value="lost">I lost it</option><option value="lost_ue">I lost — my error</option><option value="unclear">Unclear</option><option value="not_point">Not a point</option><option value="timing">Start or end is wrong…</option>' +
       (o.corrected ? '<option value="undo">Undo my fix</option>' : '') + '</select></span>';
     note += '<div class="outcomes">' + outs.map((o, i) => {
       const ev2 = ev && ev.rallies && ev.rallies[i];

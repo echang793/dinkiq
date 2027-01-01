@@ -22,7 +22,7 @@ BREAK_S = 60.0          # a gap longer than this between rallies is a break, not
 RETURN_WINDOW_S = 8.0   # how long after a return we look for you reaching the kitchen
 BUCKETS = (("short", "1–3 hits", 1, 3), ("medium", "4–6 hits", 4, 6), ("long", "7+ hits", 7, 10**6))
 SHOT_TYPES = ("drive", "dink", "drop", "medium")
-MOMENT_KINDS = ("won", "lost", "unforced_errors", "longest", "serves", *SHOT_TYPES)
+MOMENT_KINDS = ("action", "won", "lost", "unforced_errors", "longest", "serves", *SHOT_TYPES)
 
 
 def _pct(part: int, whole: int) -> float | None:
@@ -200,10 +200,26 @@ def _shot_moment(t: float, rallies: list[dict], label: str, lead: float = 2.0, t
             "end": round(float(t) + tail, 2), "label": f"{label} at {_clock(t)}"}
 
 
+def action(events: dict, points: dict) -> list[dict]:
+    """Every rally back to back, the dead time left out. Windows never overlap, so nothing is shown twice."""
+    outs = points.get("outcomes") or []
+    clips: list[dict] = []
+    for i, r in enumerate(events.get("rallies") or []):
+        if i < len(outs) and outs[i].get("not_point"):
+            continue
+        m = _rally_moment(i, r)
+        if clips:
+            m["start"] = max(m["start"], clips[-1]["end"])
+        if m["end"] > m["start"]:
+            clips.append(m)
+    return clips
+
+
 def moments(events: dict, points: dict, shots: dict) -> dict[str, list[dict]]:
     """Seekable windows into the full video behind each headline number, by kind."""
     rallies = events.get("rallies") or []
     out: dict[str, list[dict]] = {k: [] for k in MOMENT_KINDS}
+    out["action"] = action(events, points)
     for i, (r, o) in enumerate(zip(rallies, points.get("outcomes") or [])):
         w = _team(o.get("winner"))
         if w == "my_team":

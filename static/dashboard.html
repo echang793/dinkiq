@@ -174,6 +174,11 @@ body{margin:0;background:#060c1a}
           <button class="ghost sm" onclick="undoCal()">Undo</button>
           <button class="sm" onclick="setCalFull(false)">Done</button>
         </div>
+        <div class="calguess" id="calGuess" role="status" hidden>
+          <span id="calGuessText"></span>
+          <button id="calGuessYes" onclick="calGuessDone(true)">Looks right</button>
+          <button class="ghost" id="calGuessNo" onclick="calGuessDone(false)">Mark it myself</button>
+        </div>
         <div class="caltime" id="calTime" hidden>
           <input type="range" id="calT" min="0" max="1" step="0.5" value="0" aria-label="Moment in the video" oninput="calSeek(this.value)">
           <span id="calTText">0:00</span>
@@ -300,6 +305,12 @@ body{margin:0;background:#060c1a}
       <span id="matchHome" hidden></span>
       <div id="matchWrap" style="display:none">
         <video id="matchVideo" controls playsinline preload="none"></video>
+        <div class="actbar" id="actBar" role="group" aria-label="Playing every rally" hidden>
+          <button class="ghost sm" onclick="actionStep(-1)" aria-label="Previous rally">◀</button>
+          <span id="actText" aria-live="polite"></span>
+          <button class="ghost sm" onclick="actionStep(1)" aria-label="Next rally">▶</button>
+          <button class="ghost sm" id="actSpeed" onclick="actionSpeed()" aria-label="Playback speed">1×</button>
+        </div>
         <div id="momentPanel" aria-live="polite"></div>
       </div>
       <div id="rallyList" style="margin-top:16px"></div>
@@ -501,17 +512,38 @@ body{margin:0;background:#060c1a}
 <div class="review" id="review" role="dialog" aria-modal="true" aria-label="Review rallies" hidden>
   <div class="rvtop"><button class="ghost" onclick="closeReview()">Done</button><span id="rvInfo" aria-live="polite"></span><b id="rvCount"></b></div>
   <div class="upbar"><i id="rvBar"></i></div>
-  <video id="rvVideo" playsinline muted preload="auto" onclick="rvPlay()" aria-label="The rally; tap to replay"></video>
-  <p class="rvask">Who won it? <button class="linkbtn" onclick="rvPlay()">Replay</button></p>
-  <div class="rvgrid">
-    <button class="win" data-call="won" onclick="rvCall('won')">I won it</button>
-    <button class="loss" data-call="lost" onclick="rvCall('lost')">They won it</button>
-    <button class="win" data-call="won_ue" onclick="rvCall('won_ue')">Their error</button>
-    <button class="loss" data-call="lost_ue" onclick="rvCall('lost_ue')">My error</button>
+  <video id="rvVideo" playsinline muted preload="auto" onclick="rvTap()" aria-label="The rally; tap to replay"></video>
+  <div id="rvFix" hidden>
+    <div class="rvscrub"><i id="rvSpan"></i><input type="range" id="rvScrub" step="0.05" oninput="rvSeek(this.value)" aria-label="Move through the video"></div>
+    <p class="rvat" id="rvAt"></p>
+    <p class="mut">Slide to the right moment, then tap. The coloured stretch is the rally.</p>
+    <div class="rvgrid">
+      <button onclick="rvEdit('start')">Starts here</button>
+      <button onclick="rvEdit('end')">Ends here</button>
+      <button onclick="rvEdit('split')">Split here</button>
+      <button id="rvJoin" onclick="rvEdit('join')">Join with next</button>
+    </div>
+    <button class="linkbtn" id="rvUndo" onclick="rvEdit('undo')" hidden>Undo the timing fix</button>
+  </div>
+  <div id="rvAnswer">
+    <p class="rvask"><span id="rvAskText">Who won it?</span> <button class="linkbtn" onclick="rvPlay()">Replay</button></p>
+    <div class="rvgrid" id="rvWho">
+      <button class="win" data-call="won" onclick="rvCall('won')">I won it</button>
+      <button class="loss" data-call="lost" onclick="rvCall('lost')">They won it</button>
+      <button class="win" data-call="won_ue" onclick="rvCall('won_ue')">Their error</button>
+      <button class="loss" data-call="lost_ue" onclick="rvCall('lost_ue')">My error</button>
+    </div>
+    <div class="rvgrid" id="rvKind" hidden>
+      <button data-kind="net" onclick="rvCall('lost_ue','net')">Into the net</button>
+      <button data-kind="long" onclick="rvCall('lost_ue','long')">Long</button>
+      <button data-kind="wide" onclick="rvCall('lost_ue','wide')">Wide</button>
+      <button onclick="rvCall('lost_ue',null)">Not sure</button>
+    </div>
   </div>
   <div class="rvmore"><button class="ghost" id="rvBack" onclick="rvPrev()">← Back</button>
     <button class="ghost" data-call="not_point" onclick="rvCall('not_point')">Not a point</button>
     <button class="ghost" onclick="rvNext()">Skip →</button></div>
+  <button class="linkbtn" id="rvFixBtn" onclick="rvFixToggle()">Fix timing</button>
 </div>
 <canvas id="fxCourt"></canvas>
 <div id="fxGrid"></div>

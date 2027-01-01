@@ -85,16 +85,21 @@ it to a temp dir), `DINKIQ_HOST` (bind address, default `127.0.0.1`), `DINKIQ_LO
 
 - `src/auth.py` — login rules, session cookie, guess limit
 - `src/server.py` — app wiring: login page + middleware, startup recovery, SPA pages, `/api/health`
-- `src/api/` — routes by area: `uploads`, `sessions`, `trash`, `insights`, `exports`, `analysis`, `practice`; `maintenance`
+- `src/api/` — routes by area: `uploads`, `sessions`, `rallies` (trim/join/split/undo), `trash`, `insights`, `exports`, `analysis`, `practice`; `maintenance`
   (hourly sweeps); `common` (paths, `iter_sessions`, shared helpers)
 - `src/pipeline.py` — storage layout only (paths, session ids, derived artifacts)
-- `src/session_status.py` · `src/media.py` (ffmpeg, ingest, highlights) · `src/jobs.py` (worker,
+- `src/session_status.py` · `src/media.py` (ffmpeg, ingest, highlights, cached ball scan) · `src/jobs.py` (worker,
   queue, recovery) · `src/stages.py` (events → shots → points → rating, `analyze()`) · `src/notify.py`
 - `src/analytics.py` (stats and clip windows computed from stored artifacts on request) ·
   `src/practice.py` (changes since last session, goals, plan; store `data/goals.json`) ·
-  `src/corrections.py` (manual point fixes, `corrections.json`, re-applied by the points stage) · `src/reel.py`
+  `src/corrections.py` (manual point fixes, `corrections.json`, re-applied by the points stage) · `src/rally_edits.py` (the user's
+  rally boundaries, kept in `corrections.json["rallies"]`; `stages.rebuild_rallies` redoes everything that depends on them without reading video) · `src/reel.py`
   (background clip of the ONE best rally) · `src/calibration.py` (court taps, including ones made while the video is still
   uploading: `pending_calibration.json`, applied by `media.finish_ingest`) · `src/gist.py` (the short results: takeaway, ≤3 clips, a drill)
+- `src/flight.py` — the ball from its motion: candidates from the original upload (`ball_cands.parquet`), flights, hits, bounces
+  (`bounces.parquet`) and rallies. Used only when its turns line up with the sound; otherwise `ball.py` + audio, as before.
+- `src/shirts.py` — who is who by shirt colour, singles and doubles · `src/court_finder.py` — proposes the eight court points from one frame
+  (`POST /api/court-guess`); the user always confirms, and it returns nothing when unsure
 - CV/analysis: `tracking`, `ball`, `events`, `shots`, `points`, `court`, `metrics`, `dupr`, `feedback`
 - `src/jsonio.py` — **all** JSON persistence goes through this (atomic writes, tolerant reads, NaN→null)
 - `static/dashboard.html` (markup only) + `static/css/app.css` + `static/js/*.js` — **no build step**. The scripts are
@@ -131,16 +136,22 @@ The live service does not hot-reload Python: after changing `src/`, `launchctl k
 ## Invariants
 
 - **`dupr.RUBRIC`** is the single tuning point; `models/rubric_calibrated.json` overrides anchors only
-- **One decode pass**: ball detection and camera cuts fed from tracking loop; never add a second decode
-- **`tracks.parquet` / `ball.parquet` are pixel-space** and survive recalibration; court-derived data is disposable
+- **One decode pass of `video.mp4`**: old ball detection and camera cuts are fed from the tracking loop; don't add another. The one exception is
+  `media.scan_ball`, which reads the ORIGINAL upload (full colour, needed to see the ball) at the same time as tracking and caches the result
+- **`tracks.parquet` / `ball.parquet` / `ball_cands.parquet` are pixel-space** and survive recalibration; court-derived data is disposable
 - **Frame numbers in parquets are REAL video frames** (tracking stride=2); time = frame / FPS
-- **Homography**: outer corners user-estimated; kitchen corners add four correspondences to an UNWEIGHTED least-squares fit (they do not "anchor" it); ball valid only at bounces
+- **Homography**: outer corners user-estimated; kitchen corners add four correspondences to an UNWEIGHTED least-squares fit (they do not "anchor" it), fitted in PIXELS together with one lens-bend number; `calgeom.fitCourt` mirrors it (parity-tested). Ball valid only at bounces
+- **Calls stay blank when unsure**: each bounce carries `ex/ey` (feet of doubt at that spot) and nothing is called within it; hits that were only
+  heard never decide a rally; `into_net` is judged only from a side-on camera
+- **A rally starts with a serve** (`flight.points_only`, side-on camera only): one that starts well inside the court with no ball coming over the
+  net is a ball being sent back between points, and is dropped
+- **Hit times and rally boundaries are both rounded to 1 ms** before use, so a rebuild gives exactly what the analysis gave
 - **Honest degradation**: gate shots on ball coverage; apply confidence penalties (short sample, geometry, camera cuts)
 - **User input is never written only into derived files**: `clear_derived` deletes them on reprocess. Point fixes
-  live in `corrections.json`; goals/practice in `data/goals.json`
-- **Singles identity is by shirt colour** (`tracking.singles_chains`): players leave the picture between points and return under a new id,
+  and rally edits live in `corrections.json`; goals/practice in `data/goals.json`
+- **Identity is by shirt colour** (`shirts.singles_chains`, `team_chains`, `opponent_chains`): players leave the picture between points and return under a new id,
   so position stitching alone lost the user after 1 min of 6. Colours (`sl,sa,sb`) are sampled in the one decode. Falls back to stitching
-  when shirts are too alike. Doubles still uses stitching.
+  when shirts are too alike. Doubles by shirt has only synthetic tests and one broadcast clip behind it.
 - **Single analysis worker** (`pipeline.enqueue_analyze`) — no parallel analyze threads (MPS contention)
 
 ## Gotchas
@@ -160,7 +171,7 @@ The live service does not hot-reload Python: after changing `src/`, `launchctl k
 - UI copy: DUPR estimates are "resembles ~X.X", never certified ratings — always with the range and confidence level
 - **Tunable constants, each from ONE clip's evidence (the sample); re-check them against your own footage**:
   `events.SWING_MIN_BODY_HEIGHTS_S` (2.0), `events.Z_MIN` (10), `metrics.MIN_LIVE_SAMPLES` (~30 s),
-  `tracking.SHIRT_*` and `calgeom.DETAIL_*` (from two recordings), `shots.HIT_LIFT_MIN`/`HIT_RATE_MIN` (ball must follow hits 1.5x more than chance), `ball.MAX_SEGMENT_FRAMES`/
+  `shirts.SHIRT_*`, `calgeom.DETAIL_*` and the `court_finder` limits (from two recordings), the `flight` constants (one match), `shots.HIT_LIFT_MIN`/`HIT_RATE_MIN` (ball must follow hits 1.5x more than chance), `ball.MAX_SEGMENT_FRAMES`/
   `MIN_SEGMENT_*`. There is no labelled footage to validate any of them: the rating is an uncalibrated heuristic
   until `calibrate_rubric.py` has >= 4 known-rating sessions per match type.
 - Pose runs on the GPU at imgsz 960 (`DINKIQ_DEVICE`, `DINKIQ_POSE_IMGSZ`); `tracks.meta.json` records what made the

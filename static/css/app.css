@@ -485,6 +485,9 @@
   .calmini{display:none;position:absolute;left:0;right:0;top:0;z-index:6;align-items:center;gap:8px;padding:8px 10px;background:rgba(14,17,22,.88);border-bottom:1px solid var(--line2)}
   .calmini span{flex:1;font:700 14px/1.3 var(--body);min-width:0}
   .calwrap.full{position:fixed;inset:0;z-index:200;height:auto;min-height:0;border-radius:0;border:0}
+  .calguess{position:absolute;left:0;right:0;top:0;z-index:7;display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:10px 12px;background:rgba(14,17,22,.94);border-bottom:1px solid var(--line2);color:#fff}
+  .calguess[hidden],.calguess [hidden]{display:none} .calguess span{flex:1 1 220px;font:600 14px/1.35 var(--body)} .calguess button{flex:0 1 auto}
+  .calwrap.full .calguess{padding-top:max(10px,env(safe-area-inset-top))}
   .calwrap.full .calmini{display:flex;padding-top:max(8px,env(safe-area-inset-top))}
   .calwrap.full .caltools{bottom:max(10px,env(safe-area-inset-bottom));right:max(8px,env(safe-area-inset-right))}
   .calhint{gap:12px}
@@ -647,6 +650,13 @@
   .rvgrid .win{border-color:var(--green)} .rvgrid .loss{border-color:var(--red)}
   .rvgrid [aria-pressed="true"],.rvmore [aria-pressed="true"]{outline:3px solid var(--accent);outline-offset:1px}
   .rvmore{display:flex;justify-content:space-between;gap:8px} .rvmore button{flex:1;padding-left:6px;padding-right:6px}
+  #rvAnswer,#rvFix{display:flex;flex-direction:column;gap:12px} #rvFix p{margin:0;font-size:14px} .review [hidden]{display:none!important}
+  .rvscrub{position:relative;height:44px} .rvscrub input{position:absolute;inset:0;width:100%;height:44px;margin:0;background:none;accent-color:var(--accent);touch-action:none}
+  .rvscrub i{position:absolute;top:10px;height:24px;border-radius:5px;background:var(--accent);opacity:.28;pointer-events:none}
+  #rvFix .rvat{font:700 18px/1.3 var(--body);font-variant-numeric:tabular-nums} #rvFixBtn,#rvUndo{align-self:center}
+  #actBtn{margin-top:14px} #actPlayer{margin-top:12px}
+  .actbar{display:flex;align-items:center;gap:8px;margin-top:8px} .actbar[hidden]{display:none} .actbar span{flex:1;text-align:center;font-size:14px;font-variant-numeric:tabular-nums}
+  .actbar button{min-width:48px}
   .sharehow{margin-top:16px;font-size:14px;line-height:1.5} .sharehow summary{cursor:pointer;color:var(--accent)}
   .sharehow ol{padding-left:20px;margin:8px 0} .sharehow li{margin-bottom:6px} .sharehow code{font-size:12px;word-break:break-all;background:var(--panel2);padding:1px 4px;border-radius:4px;user-select:all;-webkit-user-select:all}
   body:has(#upStrip:not([hidden])) .toast{bottom:calc(92px + env(safe-area-inset-bottom));z-index:260}

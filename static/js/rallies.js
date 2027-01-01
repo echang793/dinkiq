@@ -116,6 +116,7 @@ async function fixPoint(idx, el) {
   const choice = el.value; el.value = '';
   if (!choice) return;
   if (DEMO) { toast('Correcting points needs the live backend'); return; }
+  if (choice === 'timing') { fixTiming(idx); return; }
   try {
     if (choice === 'undo') {
       await api('/session/' + sid + '/points/' + idx, { method: 'DELETE' });
